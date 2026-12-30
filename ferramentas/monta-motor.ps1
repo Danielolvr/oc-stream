@@ -18,12 +18,16 @@ git clone -q --depth 1 --branch $versao https://github.com/obsproject/obs-studio
 
 $bin = Get-ChildItem "$tmp\obs" -Recurse -Filter obs.dll | Select-Object -First 1
 $obs = $bin.Directory.Parent.Parent.FullName
-New-Item "$fora\bin\64bit", "$fora\data\obs-plugins", "$fora\obs-plugins\64bit" -ItemType Directory | Out-Null
+New-Item "$fora\bin\64bit", "$fora\data", "$fora\core" -ItemType Directory | Out-Null
 Get-ChildItem "$obs\bin\64bit\*" -Include *.dll | Where-Object { $_.Name -notmatch '^(Qt|obs-frontend|obs-scripting|lua|python)' } | Copy-Item -Destination "$fora\bin\64bit"
 Copy-Item "$obs\data\libobs" "$fora\data" -Recurse
+# Desde o OBS 33 cada modulo vem em core\<nome>, com os dados junto.
 foreach ($p in 'image-source', 'win-dshow', 'win-wasapi') {
-  Copy-Item "$obs\obs-plugins\64bit\$p.dll" "$fora\obs-plugins\64bit"
-  Copy-Item "$obs\data\obs-plugins\$p" "$fora\data\obs-plugins" -Recurse
+  if (-not (Test-Path "$obs\core\$p\$p.dll")) {
+    Get-ChildItem $obs -Recurse -Depth 2 | Select-Object -ExpandProperty FullName | Out-Host
+    throw "Modulo $p nao encontrado no OBS"
+  }
+  Copy-Item "$obs\core\$p" "$fora\core" -Recurse
 }
 
 # A obs.dll vem sem a biblioteca de ligação: gera uma a partir das funções dela.

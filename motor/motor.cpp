@@ -368,8 +368,8 @@ static void listaAparelhos()
 
 static bool carrega(const char *nome)
 {
-	const std::string bin = std::string("../../obs-plugins/64bit/") + nome + ".dll";
-	const std::string dados = std::string("../../data/obs-plugins/") + nome;
+	const std::string bin = std::string("../../core/") + nome + "/" + nome + ".dll";
+	const std::string dados = std::string("../../core/") + nome + "/data";
 	obs_module_t *m = nullptr;
 	const int r = obs_open_module(&m, bin.c_str(), dados.c_str());
 	if (r != MODULE_SUCCESS || !obs_init_module(m)) {
