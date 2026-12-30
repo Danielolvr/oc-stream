@@ -548,7 +548,7 @@ int wmain(int argc, wchar_t **argv)
 	quadroCv.notify_all();
 	if (olho.joinable()) olho.join();
 	if (previa.joinable()) {
-		CancelSynchronousIo(previa.native_handle());
+		CancelSynchronousIo((HANDLE)previa.native_handle());
 		previa.join();
 	}
 	desliga();
