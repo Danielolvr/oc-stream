@@ -216,6 +216,36 @@ static void registraTom()
 	obs_register_source(&i);
 }
 
+// ---------- saída de prévia do vertical ----------
+// A libobs só entrega quadros de uma segunda tela a uma saída registrada.
+
+static obs_output_t *previaV = nullptr;
+
+static const char *saidaNome(void *) { return "Previa"; }
+static void *saidaCria(obs_data_t *, obs_output_t *o) { return o; }
+static void saidaApaga(void *) {}
+static bool saidaLiga(void *o)
+{
+	obs_output_t *s = (obs_output_t *)o;
+	return obs_output_can_begin_data_capture(s, 0) && obs_output_begin_data_capture(s, 0);
+}
+static void saidaPara(void *o, uint64_t) { obs_output_end_data_capture((obs_output_t *)o); }
+static void saidaQuadro(void *, struct video_data *f) { recebeQuadro((void *)1, f); }
+
+static void registraSaida()
+{
+	static obs_output_info i = {};
+	i.id = "oc_previa";
+	i.flags = OBS_OUTPUT_VIDEO;
+	i.get_name = saidaNome;
+	i.create = saidaCria;
+	i.destroy = saidaApaga;
+	i.start = saidaLiga;
+	i.stop = saidaPara;
+	i.raw_video = saidaQuadro;
+	obs_register_output(&i);
+}
+
 // ---------- estúdio ----------
 
 static obs_canvas_t *telaV = nullptr;
@@ -419,6 +449,7 @@ static bool liga(const std::string &pastaCfg)
 		return false;
 	obs_post_load_modules();
 	registraTom();
+	registraSaida();
 
 	v.base_width = v.output_width = V_L;
 	v.base_height = v.output_height = V_A;
@@ -439,7 +470,12 @@ static bool liga(const std::string &pastaCfg)
 	obs_add_raw_video_callback(&c, recebeQuadro, (void *)0);
 	c.width = PREV_V_L;
 	c.height = PREV_V_A;
-	if (!video_output_connect(obs_canvas_get_video(telaV), &c, recebeQuadro, (void *)1)) {
+	previaV = obs_output_create("oc_previa", "Previa vertical", nullptr, nullptr);
+	if (previaV) {
+		obs_output_set_media(previaV, obs_canvas_get_video(telaV), obs_get_audio());
+		obs_output_set_video_conversion(previaV, &c);
+	}
+	if (!previaV || !obs_output_start(previaV)) {
 		erro("A prévia vertical não iniciou.");
 		return false;
 	}
@@ -448,8 +484,10 @@ static bool liga(const std::string &pastaCfg)
 
 static void desliga()
 {
-	if (telaV && obs_canvas_get_video(telaV))
-		video_output_disconnect(obs_canvas_get_video(telaV), recebeQuadro, (void *)1);
+	if (previaV) {
+		obs_output_force_stop(previaV);
+		obs_output_release(previaV);
+	}
 	obs_remove_raw_video_callback(recebeQuadro, (void *)0);
 	if (medidor) {
 		trocaSom("");
@@ -521,7 +559,6 @@ int wmain(int argc, wchar_t **argv)
 	pasta.resize(pasta.find_last_of(L"\\/"));
 	SetCurrentDirectoryW(pasta.c_str());
 
-	CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 	logArq = _wfopen(argv[3], L"w");
 	base_set_log_handler(registra, nullptr);
 	imagemTeste = utf8(argv[4]);
