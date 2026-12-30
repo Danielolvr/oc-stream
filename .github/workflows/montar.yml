@@ -6,8 +6,16 @@ on:
 concurrency: { group: "montar-${{ github.ref }}", cancel-in-progress: true }
 permissions: { contents: write }
 jobs:
+  tela:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --ignore-scripts && npm run ui && node --check app/main.js
   windows:
-    runs-on: windows-2025
+    runs-on: windows-latest
     timeout-minutes: 30
     env: { GH_TOKEN: "${{ github.token }}" }
     steps:
