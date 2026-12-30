@@ -1,0 +1,187 @@
+// OC Stream: janela do programa. Abre o motor, repassa as imagens e guarda as escolhas.
+const { app, BrowserWindow, ipcMain, Menu, shell } = require('electron');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const net = require('node:net');
+const path = require('node:path');
+const readline = require('node:readline');
+
+const PADRAO = { camera: '', som: '', volume: 1, mudo: false, recorte: 0.5 };
+const TESTE = process.env.OC_TESTE; // pasta onde o teste automático grava o resultado
+if (TESTE) app.setPath('userData', path.join(TESTE, 'dados'));
+
+const recursos = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
+const motorExe = app.isPackaged ? path.join(recursos, 'motor/bin/64bit/motor.exe') : path.join(recursos, 'motor/pronto/bin/64bit/motor.exe');
+const imagemTeste = app.isPackaged ? path.join(recursos, 'teste.png') : path.join(recursos, 'assets/teste.png');
+
+let janela, motor, servidor, config, saindo = false, quedas = 0, estadoMotor = { ev: 'ligando' }, aparelhos = null;
+
+const arqConfig = () => path.join(app.getPath('userData'), 'config.json');
+function leConfig() {
+  try { return { ...PADRAO, ...JSON.parse(fs.readFileSync(arqConfig(), 'utf8')) }; } catch { return { ...PADRAO }; }
+}
+let salvar;
+function gravaConfig() {
+  clearTimeout(salvar);
+  salvar = setTimeout(gravaJa, 300);
+}
+function gravaJa() {
+  clearTimeout(salvar);
+  const tmp = arqConfig() + '.tmp'; // troca inteira: queda de luz não corrompe
+  try { fs.writeFileSync(tmp, JSON.stringify(config)); fs.renameSync(tmp, arqConfig()); } catch (e) { console.error(e); }
+}
+
+const avisa = (m) => { if (janela && !janela.isDestroyed()) janela.webContents.send('aviso', m); };
+const manda = (c) => { if (motor?.stdin.writable) motor.stdin.write(JSON.stringify(c) + '\n'); };
+
+// ---------- imagens ----------
+const ocupado = [0, 0], guardado = [null, null];
+function entregaQuadro(q) {
+  if (!janela || janela.isDestroyed()) return;
+  // Uma imagem por vez em cada tela. Se a interface atrasar, só a mais nova espera.
+  if (ocupado[q.tela] && Date.now() - ocupado[q.tela] < 1000) { guardado[q.tela] = q; return; }
+  ocupado[q.tela] = Date.now();
+  janela.webContents.send('quadro', q);
+}
+function recebeQuadros(sock) {
+  let partes = [], total = 0;
+  sock.on('data', (d) => {
+    partes.push(d); total += d.length;
+    while (total >= 20) {
+      if (partes[0].length < 20) partes = [Buffer.concat(partes)];
+      const c = partes[0];
+      if (c.readUInt32LE(0) !== 0x3143434f) { sock.destroy(); return; }
+      const n = c.readUInt32LE(16);
+      if (total < 20 + n) return;
+      const b = partes.length > 1 ? Buffer.concat(partes) : c;
+      const px = new Uint8Array(n);
+      px.set(b.subarray(20, 20 + n));
+      entregaQuadro({ tela: b.readUInt32LE(4), l: b.readUInt32LE(8), a: b.readUInt32LE(12), px });
+      const resto = b.subarray(20 + n);
+      partes = resto.length ? [resto] : []; total = resto.length;
+    }
+  });
+  sock.on('error', () => {});
+}
+
+// ---------- motor ----------
+function ligaMotor() {
+  estadoMotor = { ev: 'ligando' };
+  avisa(estadoMotor);
+  const cano = `\\\\.\\pipe\\oc-stream-${process.pid}-${Date.now()}`;
+  servidor?.close();
+  servidor = net.createServer(recebeQuadros).listen(cano, () => {
+    const dados = app.getPath('userData');
+    motor = spawn(motorExe, [cano, path.join(dados, 'motor'), path.join(dados, 'motor.log'), imagemTeste], { cwd: path.dirname(motorExe), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const inicio = Date.now(), este = motor;
+    let falha = '';
+    motor.stdin.on('error', () => {});
+    motor.stderr.on('data', (d) => console.error(String(d)));
+    motor.on('error', (e) => { falha = e.message; caiu(este, inicio, falha); });
+    readline.createInterface({ input: motor.stdout }).on('line', (l) => {
+      let m; try { m = JSON.parse(l); } catch { return; }
+      if (m.ev === 'pronto') {
+        estadoMotor = m;
+        for (const [cmd, v] of [['volume', { v: config.volume }], ['mudo', { v: config.mudo }], ['recorte', { x: config.recorte }], ['camera', { id: config.camera }], ['som', { id: config.som }]]) manda({ cmd, ...v });
+      }
+      if (m.ev === 'aparelhos') aparelhos = m;
+      if (m.ev === 'erro') falha = m.msg;
+      avisa(m);
+      if (TESTE) teste.aviso(m);
+    });
+    motor.on('exit', () => caiu(este, inicio, falha));
+  });
+}
+function caiu(este, inicio, falha) {
+  if (motor !== este) return;
+  motor = null;
+  if (saindo) return;
+  if (Date.now() - inicio > 60000) quedas = 0;
+  if (++quedas <= 3) { setTimeout(ligaMotor, 1000); return; }
+  estadoMotor = { ev: 'parado', msg: falha || 'O motor fechou sozinho.' };
+  avisa(estadoMotor);
+}
+function desligaMotor() {
+  return new Promise((fim) => {
+    const m = motor;
+    if (!m) return fim();
+    const t = setTimeout(() => m.kill(), 5000);
+    m.once('exit', () => { clearTimeout(t); fim(); });
+    manda({ cmd: 'sair' });
+  });
+}
+
+// ---------- pedidos da tela ----------
+ipcMain.handle('inicio', () => ({ config, motor: estadoMotor, aparelhos, versao: app.getVersion() }));
+ipcMain.on('viu', (_e, t) => {
+  if (t !== 0 && t !== 1) return;
+  ocupado[t] = 0;
+  const q = guardado[t]; guardado[t] = null;
+  if (q) entregaQuadro(q);
+  if (TESTE) teste.viu[t]++;
+});
+ipcMain.on('muda', (_e, chave, valor) => {
+  if (!(chave in PADRAO) || typeof valor !== typeof PADRAO[chave]) return;
+  config[chave] = valor;
+  gravaConfig();
+  const c = { camera: { id: valor }, som: { id: valor }, volume: { v: valor }, mudo: { v: valor }, recorte: { x: valor } }[chave];
+  manda({ cmd: chave, ...c });
+});
+ipcMain.on('listar', () => manda({ cmd: 'listar' }));
+ipcMain.on('religar', () => { if (!motor) { quedas = 0; ligaMotor(); } });
+ipcMain.on('registro', () => shell.showItemInFolder(path.join(app.getPath('userData'), 'motor.log')));
+
+// ---------- teste automático (só com OC_TESTE) ----------
+const teste = {
+  viu: [0, 0], niveis: [], estados: [], erros: [],
+  aviso(m) {
+    if (m.ev === 'nivel') this.niveis.push(m.pico);
+    if (m.ev === 'estado') this.estados.push(m);
+    if (m.ev === 'erro') this.erros.push(m.msg);
+  },
+  async roda() {
+    const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+    const foto = async (n) => fs.writeFileSync(path.join(TESTE, n), (await janela.webContents.capturePage()).toPNG());
+    for (let i = 0; i < 60 && (this.viu[0] < 30 || this.viu[1] < 30 || this.niveis.length < 20); i++) await espera(1000);
+    await espera(3000);
+    await foto('tela-1.png');
+    const antes = [...this.viu];
+    await espera(5000);
+    const fps = this.viu.map((v, i) => (v - antes[i]) / 5);
+    config.recorte = 0.78; manda({ cmd: 'recorte', x: 0.78 }); janela.webContents.reload();
+    await espera(4000);
+    await foto('tela-2.png');
+    fs.writeFileSync(path.join(TESTE, 'resultado.json'), JSON.stringify({ motor: estadoMotor, aparelhos, previaFps: fps, niveis: this.niveis.slice(-5), estado: this.estados.at(-1), erros: this.erros, quedas }, null, 2));
+    app.quit();
+  },
+};
+
+// ---------- janela ----------
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', () => { if (janela) { if (janela.isMinimized()) janela.restore(); janela.focus(); } });
+  app.whenReady().then(() => {
+    config = leConfig();
+    if (TESTE) config = { ...config, camera: 'teste', som: 'teste' };
+    Menu.setApplicationMenu(null);
+    janela = new BrowserWindow({
+      width: 1440, height: 900, minWidth: 1100, minHeight: 700, backgroundColor: '#0b0c0f', title: 'OC Stream', show: false,
+      webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false },
+    });
+    janela.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    janela.webContents.on('will-navigate', (e) => e.preventDefault());
+    janela.webContents.on('did-start-loading', () => { ocupado.fill(0); });
+    janela.once('ready-to-show', () => { if (!TESTE) janela.maximize(); janela.show(); });
+    janela.loadFile(path.join(__dirname, '../ui/dist/index.html'));
+    ligaMotor();
+    if (TESTE) teste.roda();
+  });
+  app.on('window-all-closed', () => app.quit());
+  app.on('before-quit', (e) => {
+    if (saindo) return;
+    e.preventDefault();
+    saindo = true;
+    gravaJa();
+    desligaMotor().then(() => { servidor?.close(); app.exit(0); });
+  });
+}

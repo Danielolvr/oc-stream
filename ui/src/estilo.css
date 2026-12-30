@@ -1,0 +1,32 @@
+*{box-sizing:border-box}
+html,body,#root{height:100%;margin:0}
+body{background:#0b0c0f;color:#f3f4f6;font:14px/1.4 'Geist Variable',system-ui,sans-serif;overflow:hidden;user-select:none}
+.app{height:100%;padding:12px;display:flex;flex-direction:column;gap:12px}
+h1{margin:0;font-size:19px;letter-spacing:-.02em}h2{margin:0;font-size:14px;font-weight:600}
+.m{font-size:13px;color:#a2a8b3}
+header,footer,.linha{display:flex;align-items:center;gap:14px}
+header{height:44px;padding:0 4px;flex:none}footer{flex:none;padding:0 4px;font-variant-numeric:tabular-nums}
+.direita{margin-left:auto}.entre{justify-content:space-between}
+.ponto{width:9px;height:9px;border-radius:9px;background:#ffb648}.ponto.ok{background:#43c47a}.ponto.ruim{background:#ff4b45}
+.telas{flex:1;min-height:0;display:flex;justify-content:center;gap:12px;container-type:size}
+figure{margin:0;display:flex;flex-direction:column;gap:8px}
+figcaption{height:22px;display:flex;justify-content:space-between;align-items:center;gap:10px;white-space:nowrap}
+/* As duas telas têm a mesma altura: a maior que cabe na janela. */
+.moldura{--a:min(calc(100cqh - 30px),calc((100cqw - 12px) / 2.3403));height:var(--a);position:relative;border-radius:14px;overflow:hidden;background:#050608;box-shadow:0 0 0 1px rgba(255,255,255,.14)}
+.moldura.h{width:calc(var(--a) * 16 / 9)}.moldura.v{width:calc(var(--a) * 9 / 16)}
+canvas{width:100%;height:100%;display:block}.v canvas{cursor:grab;touch-action:none}.v canvas:active{cursor:grabbing}
+.moldura p{position:absolute;inset:0;margin:auto;height:fit-content;max-width:440px;text-align:center;font-size:17px;color:#d5d8de}
+.paineis{flex:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.g{height:218px;padding:16px;display:flex;flex-direction:column;gap:12px;background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.07);border-radius:16px}
+.fim{margin-top:auto}
+button,select{height:42px;padding:0 16px;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.07);color:inherit;font:inherit;font-weight:500;cursor:pointer;white-space:nowrap}
+select{width:100%;text-overflow:ellipsis}option{background:#1c1e24}
+button:hover,select:hover{background:rgba(255,255,255,.13)}button:disabled,select:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+button.forte{background:#f3f4f6;color:#101216}button.mudo{background:#a32a26}
+input[type=range]{width:100%;height:24px;margin:0;accent-color:#f3f4f6}
+.medidor{display:flex;flex-direction:column;gap:6px}.medidor.apagado{opacity:.35}
+.trilho{height:12px;border-radius:6px;background:rgba(255,255,255,.09);overflow:hidden}
+.barra{height:100%;transform:scaleX(0);transform-origin:left;background:#43c47a}
+.medidor .linha{justify-content:space-between}.estouro{color:#ffb0ac}
+.alerta{flex:none;display:flex;align-items:center;gap:12px;padding:10px 10px 10px 16px;border-radius:14px;background:rgba(229,67,61,.17);border:1px solid #e5433d}.alerta span{flex:1}
