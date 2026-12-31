@@ -6,6 +6,11 @@ New-Item $res, $feed -ItemType Directory -Force | Out-Null
 npx electron-builder --win nsis --x64 --publish never "-c.extraMetadata.version=99.0.0" "-c.directories.output=$feed" | Out-Null
 if ($LASTEXITCODE) { throw 'Nao montou a versao de teste.' }
 $srv = Start-Process python -ArgumentList '-m', 'http.server', '8765', '--bind', '127.0.0.1', '-d', "`"$feed`"" -PassThru -WindowStyle Hidden
+$ok = $false
+for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
+  try { $ok = (Invoke-WebRequest 'http://127.0.0.1:8765/latest.yml' -TimeoutSec 2).StatusCode -eq 200 } catch { Start-Sleep 1 }
+}
+if (-not $ok) { Get-ChildItem $feed | Out-Host; throw 'O servidor de teste nao ligou.' }
 $exe = (Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'OC Stream.exe' | Select-Object -First 1).FullName
 $antes = (Get-Item $exe).VersionInfo.ProductVersion
 $env:OC_TESTE = $res; $env:OC_TESTE_FEED = 'http://127.0.0.1:8765/'
