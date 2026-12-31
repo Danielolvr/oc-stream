@@ -3,7 +3,7 @@
 // Copyright (C) 2026 OChurch. Licença GPL-2.0-or-later (ver LICENSE).
 //
 // Conversa com a interface assim:
-//   stdin   comandos, um JSON por linha   {"cmd":"camera","id":"..."}
+//   stdin   comandos, um JSON por linha   {"cmd":"corta","id":"cena1"}
 //   stdout  avisos, um JSON por linha     {"ev":"nivel","pico":-12.5}
 //   pipe    imagens de prévia             cabeçalho de 20 bytes + RGBA
 
@@ -19,6 +19,8 @@
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -83,7 +85,8 @@ struct Quadro {
 	bool novo = false;
 };
 
-static Quadro quadros[2];
+// 0 = no ar na horizontal, 1 = no ar na vertical, 2 = prévia da próxima cena
+static Quadro quadros[3];
 static std::mutex quadroMx;
 static std::condition_variable quadroCv;
 static std::atomic<bool> rodando{true};
@@ -91,7 +94,7 @@ static std::atomic<bool> rodando{true};
 static void recebeQuadro(void *param, struct video_data *f)
 {
 	const size_t t = (size_t)param;
-	const uint32_t l = t ? PREV_V_L : PREV_H_L, a = t ? PREV_V_A : PREV_H_A;
+	const uint32_t l = t == 1 ? PREV_V_L : PREV_H_L, a = t == 1 ? PREV_V_A : PREV_H_A;
 	{
 		// Guarda só o mais novo: se a interface atrasar, o motor não espera.
 		std::lock_guard<std::mutex> g(quadroMx);
@@ -136,10 +139,11 @@ static void enviaQuadros(std::wstring caminho)
 		uint32_t cab[5] = {0x3143434F, 0, 0, 0, 0}; // "OCC1"
 		{
 			std::unique_lock<std::mutex> g(quadroMx);
-			quadroCv.wait_for(g, 200ms, [] { return quadros[0].novo || quadros[1].novo || !rodando; });
+			quadroCv.wait_for(g, 200ms, [] { return quadros[0].novo || quadros[1].novo || quadros[2].novo || !rodando; });
 			static int vez = 0;
-			vez ^= 1;
-			const int t = quadros[vez].novo ? vez : vez ^ 1;
+			int t = vez = (vez + 1) % 3;
+			for (int i = 0; i < 2 && !quadros[t].novo; i++)
+				t = (t + 1) % 3;
 			Quadro &q = quadros[t];
 			if (!q.novo)
 				continue;
@@ -248,118 +252,367 @@ static void registraSaida()
 
 // ---------- estúdio ----------
 
+// As fontes (câmera, som, imagem...) são abertas uma vez só e entram em quantas
+// cenas for preciso. Cada cena tem uma versão horizontal e uma vertical.
+
+struct Fonte {
+	std::string id, tipo, alvo, texto;
+	obs_source_t *src = nullptr;
+	obs_volmeter_t *medidor = nullptr;
+	std::atomic<uint64_t> ultimo{0};
+	uint32_t l = 0, a = 0;
+	bool som() const { return tipo == "som"; }
+};
+struct Item {
+	obs_sceneitem_t *h = nullptr, *v = nullptr;
+	double x = 0, y = 0, l = 1, a = 1; // área na horizontal, de 0 a 1
+};
+struct Cena {
+	obs_scene_t *h = nullptr, *v = nullptr;
+	std::map<std::string, Item> itens;
+};
+
 static obs_canvas_t *telaV = nullptr;
-static obs_scene_t *cenaH = nullptr, *cenaV = nullptr;
-static obs_source_t *camera = nullptr, *som = nullptr;
-static obs_sceneitem_t *itemH = nullptr, *itemV = nullptr;
-static obs_volmeter_t *medidor = nullptr;
+static obs_source_t *trocaH = nullptr, *trocaV = nullptr; // o que está no ar
+static std::map<std::string, std::unique_ptr<Fonte>> fontes;
+static std::map<std::string, Cena> cenas;
+static std::string noAr, naPrevia;
 static double recorte = 0.5; // 0 = encostado na esquerda, 1 = na direita
-static double volume = 1.0;
-static bool mudo = false;
-static std::string imagemTeste, cameraId, somId;
+static std::string imagemTeste;
 
-static void enquadra()
+static void nivel(void *param, const float *, const float *pico, const float *entrada)
 {
-	obs_transform_info t = {};
-	t.scale = {1.0f, 1.0f};
-	t.alignment = OBS_ALIGN_LEFT | OBS_ALIGN_TOP;
-	t.bounds_alignment = OBS_ALIGN_CENTER;
-	if (itemH) {
-		t.bounds_type = OBS_BOUNDS_SCALE_INNER;
-		vec2_set(&t.bounds, (float)H_L, (float)H_A);
-		vec2_zero(&t.pos);
-		obs_sceneitem_set_info2(itemH, &t);
-	}
-	if (itemV) {
-		// Mesma câmera, na altura toda do vertical; só o deslocamento muda.
-		uint32_t l = obs_source_get_width(camera), a = obs_source_get_height(camera);
-		const double prop = l && a ? (double)l / a : 16.0 / 9.0;
-		const double larg = std::max(prop * V_A, (double)V_L);
-		t.bounds_type = OBS_BOUNDS_SCALE_OUTER;
-		vec2_set(&t.bounds, (float)larg, (float)V_A);
-		vec2_set(&t.pos, (float)(-(larg - V_L) * recorte), 0.0f);
-		obs_sceneitem_set_info2(itemV, &t);
-	}
-}
-
-static void trocaCamera(const std::string &id)
-{
-	if (itemH) obs_sceneitem_remove(itemH);
-	if (itemV) obs_sceneitem_remove(itemV);
-	itemH = itemV = nullptr;
-	if (camera) obs_source_release(camera);
-	camera = nullptr;
-	obs_wait_for_destroy_queue(); // solta a placa antes de abrir de novo
-	cameraId = id;
-	if (id.empty())
-		return;
-
-	obs_data_t *s = obs_data_create();
-	if (id == TESTE) {
-		obs_data_set_string(s, "file", imagemTeste.c_str());
-		camera = obs_source_create("image_source", "Imagem de teste", s, nullptr);
-	} else {
-		obs_data_set_string(s, "video_device_id", id.c_str());
-		camera = obs_source_create("dshow_input", "Câmera", s, nullptr);
-	}
-	obs_data_release(s);
-	if (!camera) {
-		erro("Não consegui abrir essa câmera.");
-		return;
-	}
-	// O som do culto vem da mesa, não do microfone da câmera.
-	obs_source_set_audio_mixers(camera, 0);
-	itemH = obs_scene_add(cenaH, camera);
-	itemV = obs_scene_add(cenaV, camera);
-	enquadra();
-}
-
-static void aplicaVolume()
-{
-	if (!som) return;
-	obs_source_set_volume(som, (float)volume);
-	obs_source_set_muted(som, mudo);
-}
-
-static void trocaSom(const std::string &id)
-{
-	obs_volmeter_detach_source(medidor);
-	obs_set_output_source(1, nullptr);
-	if (som) obs_source_release(som);
-	som = nullptr;
-	somId = id;
-	if (id.empty())
-		return;
-	obs_data_t *s = obs_data_create();
-	if (id == TESTE) {
-		som = obs_source_create("oc_som_teste", "Som de teste", s, nullptr);
-	} else {
-		obs_data_set_string(s, "device_id", id.c_str());
-		som = obs_source_create("wasapi_input_capture", "Mesa de som", s, nullptr);
-	}
-	obs_data_release(s);
-	if (!som) {
-		erro("Não consegui abrir essa entrada de som.");
-		return;
-	}
-	aplicaVolume();
-	obs_set_output_source(1, som);
-	obs_volmeter_attach_source(medidor, som);
-}
-
-static void nivel(void *, const float *, const float *pico, const float *entrada)
-{
-	static std::atomic<uint64_t> ultimo{0};
+	Fonte *f = (Fonte *)param;
 	const uint64_t agora = os_gettime_ns();
-	if (agora - ultimo < 50000000ULL)
+	if (agora - f->ultimo < 50000000ULL)
 		return;
-	ultimo = agora;
+	f->ultimo = agora;
 	float p = -INFINITY, e = -INFINITY;
 	for (int i = 0; i < 2; i++) {
 		p = std::max(p, pico[i]);
 		e = std::max(e, entrada[i]);
 	}
-	Json().s("ev", "nivel").n("pico", std::isfinite(p) ? p : -100).n("entrada", std::isfinite(e) ? e : -100).envia();
+	Json().s("ev", "nivel").s("id", f->id).n("pico", std::isfinite(p) ? p : -100).n("entrada", std::isfinite(e) ? e : -100).envia();
+}
+
+static void enquadra(const Fonte &f, Item &i)
+{
+	if (f.som())
+		return;
+	obs_transform_info t = {};
+	t.scale = {1.0f, 1.0f};
+	t.alignment = OBS_ALIGN_LEFT | OBS_ALIGN_TOP;
+	t.bounds_alignment = OBS_ALIGN_CENTER;
+	t.bounds_type = OBS_BOUNDS_SCALE_INNER;
+	const bool cheia = i.l > 0.99 && i.a > 0.99;
+	if (i.h) {
+		vec2_set(&t.pos, (float)(i.x * H_L), (float)(i.y * H_A));
+		vec2_set(&t.bounds, (float)(i.l * H_L), (float)(i.a * H_A));
+		obs_sceneitem_set_info2(i.h, &t);
+	}
+	if (!i.v)
+		return;
+	if (f.tipo == "camera" && cheia) {
+		// Mesma câmera, na altura toda do vertical; só o deslocamento muda.
+		const double prop = f.l && f.a ? (double)f.l / f.a : 16.0 / 9.0;
+		const double larg = std::max(prop * V_A, (double)V_L);
+		t.bounds_type = OBS_BOUNDS_SCALE_OUTER;
+		vec2_set(&t.bounds, (float)larg, (float)V_A);
+		vec2_set(&t.pos, (float)(-(larg - V_L) * recorte), 0.0f);
+	} else {
+		// No vertical, o resto usa quase toda a largura, na mesma altura da tela.
+		const double m = cheia ? 0 : 0.05;
+		vec2_set(&t.pos, (float)(m * V_L), (float)(i.y * V_A));
+		vec2_set(&t.bounds, (float)((1 - 2 * m) * V_L), (float)(i.a * V_A));
+	}
+	obs_sceneitem_set_info2(i.v, &t);
+}
+
+static void enquadraTudo()
+{
+	for (auto &c : cenas)
+		for (auto &i : c.second.itens) {
+			auto f = fontes.find(i.first);
+			if (f != fontes.end())
+				enquadra(*f->second, i.second);
+		}
+}
+
+static obs_data_t *ajustes(const Fonte &f)
+{
+	obs_data_t *s = obs_data_create();
+	if (f.tipo == "camera") {
+		obs_data_set_string(s, f.alvo == TESTE ? "file" : "video_device_id", f.alvo == TESTE ? imagemTeste.c_str() : f.alvo.c_str());
+	} else if (f.tipo == "som") {
+		obs_data_set_string(s, "device_id", f.alvo.c_str());
+	} else if (f.tipo == "tela") {
+		obs_data_set_string(s, "monitor_id", f.alvo.c_str());
+	} else if (f.tipo == "imagem") {
+		obs_data_set_string(s, "file", f.alvo.c_str());
+	} else if (f.tipo == "texto") {
+		obs_data_t *letra = obs_data_create();
+		obs_data_set_string(letra, "face", "Segoe UI");
+		obs_data_set_string(letra, "style", "Bold");
+		obs_data_set_int(letra, "size", 160);
+		obs_data_set_int(letra, "flags", OBS_FONT_BOLD);
+		obs_data_set_obj(s, "font", letra);
+		obs_data_release(letra);
+		obs_data_set_string(s, "text", f.texto.c_str());
+		obs_data_set_int(s, "color", 0xFFFFFF);
+	}
+	return s;
+}
+
+static const char *tipoObs(const Fonte &f)
+{
+	if (f.tipo == "camera") return f.alvo == TESTE ? "image_source" : "dshow_input";
+	if (f.tipo == "som") return f.alvo == TESTE ? "oc_som_teste" : "wasapi_input_capture";
+	if (f.tipo == "tela") return "monitor_capture";
+	if (f.tipo == "imagem") return "image_source";
+	if (f.tipo == "texto") return "text_gdiplus_v3";
+	return "";
+}
+
+static void fecha(Fonte &f)
+{
+	for (auto &c : cenas) {
+		auto i = c.second.itens.find(f.id);
+		if (i == c.second.itens.end())
+			continue;
+		if (i->second.h) obs_sceneitem_remove(i->second.h);
+		if (i->second.v) obs_sceneitem_remove(i->second.v);
+		c.second.itens.erase(i);
+	}
+	if (f.medidor) {
+		obs_volmeter_remove_callback(f.medidor, nivel, &f);
+		obs_volmeter_destroy(f.medidor);
+		f.medidor = nullptr;
+	}
+	if (f.src) obs_source_release(f.src);
+	f.src = nullptr;
+	f.l = f.a = 0;
+}
+
+static void abre(Fonte &f, const char *nome)
+{
+	if (f.alvo.empty() && f.tipo != "texto")
+		return; // ainda sem aparelho escolhido
+	obs_data_t *s = ajustes(f);
+	f.src = obs_source_create(tipoObs(f), f.id.c_str(), s, nullptr);
+	obs_data_release(s);
+	if (!f.src) {
+		erro(std::string("Não consegui abrir a fonte ") + nome + ".");
+		return;
+	}
+	if (f.som()) {
+		f.medidor = obs_volmeter_create(OBS_FADER_LOG);
+		obs_volmeter_add_callback(f.medidor, nivel, &f);
+		obs_volmeter_attach_source(f.medidor, f.src);
+	} else {
+		// O som do culto vem da mesa, não do microfone da câmera.
+		obs_source_set_audio_mixers(f.src, 0);
+	}
+}
+
+template<class F> static void cada(obs_data_t *d, const char *k, F faz)
+{
+	obs_data_array_t *v = obs_data_get_array(d, k);
+	const size_t n = v ? obs_data_array_count(v) : 0;
+	for (size_t i = 0; i < n; i++) {
+		obs_data_t *o = obs_data_array_item(v, i);
+		faz(o);
+		obs_data_release(o);
+	}
+	if (v) obs_data_array_release(v);
+}
+
+static void poeNoAr(const std::string &id, bool suave)
+{
+	auto c = cenas.find(id);
+	obs_source_t *h = c == cenas.end() ? nullptr : obs_scene_get_source(c->second.h);
+	obs_source_t *v = c == cenas.end() ? nullptr : obs_scene_get_source(c->second.v);
+	if (suave && h && !noAr.empty()) {
+		obs_transition_start(trocaH, OBS_TRANSITION_MODE_AUTO, 400, h);
+		obs_transition_start(trocaV, OBS_TRANSITION_MODE_AUTO, 400, v);
+	} else {
+		obs_transition_set(trocaH, h);
+		obs_transition_set(trocaV, v);
+	}
+	noAr = c == cenas.end() ? "" : id;
+}
+
+// ---------- prévia da próxima cena ----------
+
+static std::mutex previaMx;
+static obs_source_t *previaSrc = nullptr;
+static gs_texrender_t *previaTex = nullptr;
+static gs_stagesurf_t *previaCopia[2] = {};
+
+static void poeNaPrevia(const std::string &id)
+{
+	auto c = cenas.find(id);
+	obs_source_t *nova = c == cenas.end() ? nullptr : obs_source_get_ref(obs_scene_get_source(c->second.h));
+	naPrevia = nova ? id : "";
+	if (nova) obs_source_inc_showing(nova);
+	obs_source_t *velha;
+	{
+		std::lock_guard<std::mutex> g(previaMx);
+		velha = previaSrc;
+		previaSrc = nova;
+	}
+	if (velha) {
+		obs_source_dec_showing(velha);
+		obs_source_release(velha);
+	}
+}
+
+static void desenhaPrevia(void *)
+{
+	static uint32_t n = 0;
+	static bool tem[2] = {};
+	static uint64_t antes = 0;
+	const uint64_t agora = os_gettime_ns();
+	if (agora - antes < 60000000ULL)
+		return; // 15 quadros por segundo bastam para escolher a cena
+	antes = agora;
+	n++;
+	obs_source_t *src = nullptr;
+	{
+		std::lock_guard<std::mutex> g(previaMx);
+		if (previaSrc) src = obs_source_get_ref(previaSrc);
+	}
+	const int i = n & 1;
+	if (!previaTex) {
+		previaTex = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+		for (auto &c : previaCopia)
+			c = gs_stagesurface_create(PREV_H_L, PREV_H_A, GS_RGBA);
+	}
+	gs_texrender_reset(previaTex);
+	if (gs_texrender_begin(previaTex, PREV_H_L, PREV_H_A)) {
+		vec4 preto;
+		vec4_set(&preto, 0.0f, 0.0f, 0.0f, 1.0f);
+		gs_clear(GS_CLEAR_COLOR, &preto, 0.0f, 0);
+		gs_ortho(0.0f, (float)H_L, 0.0f, (float)H_A, -100.0f, 100.0f);
+		if (src) {
+			gs_blend_state_push();
+			gs_reset_blend_state();
+			obs_source_video_render(src);
+			gs_blend_state_pop();
+		}
+		gs_texrender_end(previaTex);
+		gs_stage_texture(previaCopia[i], gs_texrender_get_texture(previaTex));
+		tem[i] = true;
+	}
+	// Lê a cópia anterior, que a placa já terminou.
+	uint8_t *px;
+	uint32_t passo;
+	if (tem[i ^ 1] && gs_stagesurface_map(previaCopia[i ^ 1], &px, &passo)) {
+		video_data f = {};
+		f.data[0] = px;
+		f.linesize[0] = passo;
+		recebeQuadro((void *)2, &f);
+		gs_stagesurface_unmap(previaCopia[i ^ 1]);
+	}
+	if (src) obs_source_release(src);
+}
+
+// ---------- cenas ----------
+
+static void soltaCena(Cena &c)
+{
+	for (auto &i : c.itens) {
+		if (i.second.h) obs_sceneitem_remove(i.second.h);
+		if (i.second.v) obs_sceneitem_remove(i.second.v);
+	}
+	c.itens.clear();
+	if (c.h) { obs_source_remove(obs_scene_get_source(c.h)); obs_scene_release(c.h); }
+	if (c.v) { obs_source_remove(obs_scene_get_source(c.v)); obs_scene_release(c.v); }
+	c.h = c.v = nullptr;
+}
+
+// Recebe a lista inteira e mexe só no que mudou, para não piscar o que está no ar.
+static void arruma(obs_data_t *e)
+{
+	recorte = std::clamp(obs_data_get_double(e, "recorte"), 0.0, 1.0);
+	std::map<std::string, bool> ficaF, ficaC;
+
+	cada(e, "fontes", [&](obs_data_t *o) { ficaF[obs_data_get_string(o, "id")] = true; });
+	for (auto f = fontes.begin(); f != fontes.end();) {
+		if (ficaF.count(f->first)) { ++f; continue; }
+		fecha(*f->second);
+		f = fontes.erase(f);
+	}
+	cada(e, "fontes", [&](obs_data_t *o) {
+		const std::string id = obs_data_get_string(o, "id"), tipo = obs_data_get_string(o, "tipo");
+		const std::string alvo = obs_data_get_string(o, "alvo"), texto = obs_data_get_string(o, "texto");
+		auto &p = fontes[id];
+		if (!p) p = std::make_unique<Fonte>();
+		Fonte &f = *p;
+		if (f.id.empty() || f.tipo != tipo || f.alvo != alvo) {
+			fecha(f);
+			obs_wait_for_destroy_queue(); // solta a placa antes de abrir de novo
+			f.id = id; f.tipo = tipo; f.alvo = alvo; f.texto = texto;
+			abre(f, obs_data_get_string(o, "nome"));
+		} else if (f.texto != texto) {
+			f.texto = texto;
+			obs_data_t *s = ajustes(f);
+			if (f.src) obs_source_update(f.src, s);
+			obs_data_release(s);
+		}
+		if (f.som() && f.src) {
+			// A barra vai de -60 a 0 dB, a mesma escala do medidor.
+			const double v = std::clamp(obs_data_get_double(o, "volume"), 0.0, 1.0);
+			obs_source_set_volume(f.src, v <= 0 ? 0.0f : (float)std::pow(10.0, (v - 1) * 60 / 20));
+			obs_source_set_muted(f.src, obs_data_get_bool(o, "mudo"));
+		}
+	});
+
+	cada(e, "cenas", [&](obs_data_t *o) {
+		const std::string id = obs_data_get_string(o, "id");
+		ficaC[id] = true;
+		Cena &c = cenas[id];
+		if (!c.h) {
+			c.h = obs_scene_create(id.c_str());
+			c.v = obs_canvas_scene_create(telaV, id.c_str());
+		}
+		std::vector<obs_sceneitem_t *> h, v; // de baixo para cima
+		std::map<std::string, bool> fica;
+		cada(o, "itens", [&](obs_data_t *t) {
+			const std::string fid = obs_data_get_string(t, "f");
+			auto f = fontes.find(fid);
+			if (f == fontes.end() || !f->second->src || fica.count(fid))
+				return;
+			fica[fid] = true;
+			Item &i = c.itens[fid];
+			if (!i.h) i.h = obs_scene_add(c.h, f->second->src);
+			if (!i.v && !f->second->som()) i.v = obs_scene_add(c.v, f->second->src);
+			i.x = obs_data_get_double(t, "x");
+			i.y = obs_data_get_double(t, "y");
+			i.l = std::clamp(obs_data_get_double(t, "l"), 0.02, 4.0);
+			i.a = std::clamp(obs_data_get_double(t, "a"), 0.02, 4.0);
+			const bool ve = !obs_data_get_bool(t, "oculta");
+			if (i.h) { obs_sceneitem_set_visible(i.h, ve); h.push_back(i.h); }
+			if (i.v) { obs_sceneitem_set_visible(i.v, ve); v.push_back(i.v); }
+		});
+		for (auto i = c.itens.begin(); i != c.itens.end();) {
+			if (fica.count(i->first)) { ++i; continue; }
+			if (i->second.h) obs_sceneitem_remove(i->second.h);
+			if (i->second.v) obs_sceneitem_remove(i->second.v);
+			i = c.itens.erase(i);
+		}
+		if (h.size() > 1) obs_scene_reorder_items(c.h, h.data(), h.size());
+		if (v.size() > 1) obs_scene_reorder_items(c.v, v.data(), v.size());
+	});
+
+	const std::string ar = obs_data_get_string(e, "ar"), previa = obs_data_get_string(e, "previa");
+	if (ar != noAr) poeNoAr(ar, obs_data_get_bool(e, "suave"));
+	if (previa != naPrevia) poeNaPrevia(previa);
+	for (auto c = cenas.begin(); c != cenas.end();) {
+		if (ficaC.count(c->first)) { ++c; continue; }
+		soltaCena(c->second);
+		c = cenas.erase(c);
+	}
+	enquadraTudo();
 }
 
 static obs_data_array_t *lista(const char *tipo, const char *prop)
@@ -371,7 +624,7 @@ static obs_data_array_t *lista(const char *tipo, const char *prop)
 	for (size_t i = 0; i < n; i++) {
 		const char *id = obs_property_list_item_string(p, i);
 		const char *nome = obs_property_list_item_name(p, i);
-		if (!id || !*id)
+		if (!id || !*id || !strcmp(id, "DUMMY"))
 			continue;
 		obs_data_t *o = obs_data_create();
 		obs_data_set_string(o, "id", id);
@@ -389,6 +642,9 @@ static void listaAparelhos()
 	j.s("ev", "aparelhos");
 	obs_data_array_t *c = lista("dshow_input", "video_device_id");
 	obs_data_array_t *a = lista("wasapi_input_capture", "device_id");
+	obs_data_array_t *t = lista("monitor_capture", "monitor_id");
+	obs_data_set_array(j.d, "telas", t);
+	obs_data_array_release(t);
 	obs_data_set_array(j.d, "cameras", c);
 	obs_data_set_array(j.d, "sons", a);
 	obs_data_array_release(c);
@@ -445,8 +701,10 @@ static bool liga(const std::string &pastaCfg)
 		erro("O som não iniciou.");
 		return false;
 	}
-	if (!carrega("image-source") || !carrega("win-dshow") || !carrega("win-wasapi"))
+	if (!carrega("image-source") || !carrega("win-dshow") || !carrega("win-wasapi") || !carrega("obs-transitions"))
 		return false;
+	carrega("win-capture"); // sem estas duas dá para seguir com câmera e som
+	carrega("obs-text");
 	obs_post_load_modules();
 	registraTom();
 	registraSaida();
@@ -458,13 +716,17 @@ static bool liga(const std::string &pastaCfg)
 		erro("A tela vertical não iniciou.");
 		return false;
 	}
-	cenaH = obs_scene_create("Horizontal");
-	cenaV = obs_canvas_scene_create(telaV, "Vertical");
-	obs_set_output_source(0, obs_scene_get_source(cenaH));
-	obs_canvas_set_channel(telaV, 0, obs_scene_get_source(cenaV));
-
-	medidor = obs_volmeter_create(OBS_FADER_LOG);
-	obs_volmeter_add_callback(medidor, nivel, nullptr);
+	trocaH = obs_source_create_private("fade_transition", "Horizontal", nullptr);
+	trocaV = obs_source_create_private("fade_transition", "Vertical", nullptr);
+	if (!trocaH || !trocaV) {
+		erro("A troca de cenas não iniciou.");
+		return false;
+	}
+	obs_transition_set_size(trocaH, H_L, H_A);
+	obs_transition_set_size(trocaV, V_L, V_A);
+	obs_set_output_source(0, trocaH);
+	obs_canvas_set_channel(telaV, 0, trocaV);
+	obs_add_main_rendered_callback(desenhaPrevia, nullptr);
 
 	video_scale_info c = {VIDEO_FORMAT_RGBA, PREV_H_L, PREV_H_A, VIDEO_RANGE_FULL, VIDEO_CS_SRGB};
 	obs_add_raw_video_callback(&c, recebeQuadro, (void *)0);
@@ -489,16 +751,26 @@ static void desliga()
 		obs_output_release(previaV);
 	}
 	obs_remove_raw_video_callback(recebeQuadro, (void *)0);
-	if (medidor) {
-		trocaSom("");
-		obs_volmeter_remove_callback(medidor, nivel, nullptr);
-		obs_volmeter_destroy(medidor);
-	}
-	trocaCamera("");
+	obs_remove_main_rendered_callback(desenhaPrevia, nullptr);
+	poeNaPrevia("");
+	if (trocaH && trocaV) poeNoAr("", false);
+	for (auto &f : fontes)
+		fecha(*f.second);
+	for (auto &c : cenas)
+		soltaCena(c.second);
+	cenas.clear();
+	fontes.clear();
 	obs_set_output_source(0, nullptr);
 	if (telaV) obs_canvas_set_channel(telaV, 0, nullptr);
-	if (cenaV) obs_scene_release(cenaV);
-	if (cenaH) obs_scene_release(cenaH);
+	if (trocaH) obs_source_release(trocaH);
+	if (trocaV) obs_source_release(trocaV);
+	if (previaTex) {
+		obs_enter_graphics();
+		gs_texrender_destroy(previaTex);
+		for (auto c : previaCopia)
+			gs_stagesurface_destroy(c);
+		obs_leave_graphics();
+	}
 	if (telaV) {
 		obs_canvas_remove(telaV);
 		obs_canvas_release(telaV);
@@ -511,23 +783,30 @@ static std::mutex estudioMx;
 
 static void vigia()
 {
-	uint32_t lAnt = 0, aAnt = 0;
 	os_cpu_usage_info_t *cpu = os_cpu_usage_info_start();
 	while (rodando) {
 		for (int i = 0; i < 10 && rodando; i++)
 			std::this_thread::sleep_for(100ms);
 		if (!rodando) break;
 		std::lock_guard<std::mutex> g(estudioMx);
-		const uint32_t l = camera ? obs_source_get_width(camera) : 0;
-		const uint32_t a = camera ? obs_source_get_height(camera) : 0;
-		if (l != lAnt || a != aAnt) {
-			lAnt = l;
-			aAnt = a;
-			enquadra(); // a câmera só informa o tamanho depois de abrir
+		bool mudou = false;
+		obs_data_t *tam = obs_data_create();
+		for (auto &p : fontes) {
+			Fonte &f = *p.second;
+			if (f.som() || !f.src)
+				continue;
+			const uint32_t l = obs_source_get_width(f.src), a = obs_source_get_height(f.src);
+			mudou |= l != f.l || a != f.a;
+			f.l = l;
+			f.a = a;
+			obs_data_set_int(tam, f.id.c_str(), l && a ? (long long)l * 10000 + a : 0);
 		}
-		Json().s("ev", "estado").n("fps", obs_get_active_fps()).n("cpu", os_cpu_usage_info_query(cpu))
-			.i("perdidos", obs_get_lagged_frames()).i("camL", l).i("camA", a)
-			.s("camera", cameraId).s("som", somId).envia();
+		if (mudou) enquadraTudo(); // a câmera só informa o tamanho depois de abrir
+		Json j;
+		j.s("ev", "estado").n("fps", obs_get_active_fps()).n("cpu", os_cpu_usage_info_query(cpu)).i("perdidos", obs_get_lagged_frames());
+		obs_data_set_obj(j.d, "tamanhos", tam);
+		obs_data_release(tam);
+		j.envia();
 	}
 	os_cpu_usage_info_destroy(cpu);
 }
@@ -537,11 +816,8 @@ static void comando(obs_data_t *c)
 	const std::string n = obs_data_get_string(c, "cmd");
 	std::lock_guard<std::mutex> g(estudioMx);
 	if (n == "listar") listaAparelhos();
-	else if (n == "camera") trocaCamera(obs_data_get_string(c, "id"));
-	else if (n == "som") trocaSom(obs_data_get_string(c, "id"));
-	else if (n == "volume") { volume = std::clamp(obs_data_get_double(c, "v"), 0.0, 1.0); aplicaVolume(); }
-	else if (n == "mudo") { mudo = obs_data_get_bool(c, "v"); aplicaVolume(); }
-	else if (n == "recorte") { recorte = std::clamp(obs_data_get_double(c, "x"), 0.0, 1.0); enquadra(); }
+	else if (n == "estudio") arruma(c);
+	else if (n == "recorte") { recorte = std::clamp(obs_data_get_double(c, "x"), 0.0, 1.0); enquadraTudo(); }
 }
 
 // motor.exe <pipe> <pasta de configuração> <arquivo de log> <imagem de teste>

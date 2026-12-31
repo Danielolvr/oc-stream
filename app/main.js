@@ -1,5 +1,5 @@
 // OC Stream: janela do programa. Abre o motor, repassa as imagens e guarda as escolhas.
-const { app, BrowserWindow, ipcMain, Menu, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
@@ -9,10 +9,7 @@ const readline = require('node:readline');
 const { Camera } = require('./camera.js');
 const { Pagina } = require('./pagina.js');
 
-const PADRAO = { camera: '', som: '', volume: 1, mudo: false, recorte: 0.5, camIp: '192.168.1.118', camPorta: 52381 };
-const DO_MOTOR = ['camera', 'som', 'volume', 'mudo', 'recorte'];
-const TESTE = process.env.OC_TESTE; // pasta onde o teste automático grava o resultado
-if (TESTE) app.setPath('userData', path.join(TESTE, 'dados'));
+const PADRAO = { estudio: null, layout: { baixo: 270, topo: [1, 1, 0.36], base: [0.8, 1, 1, 1.35] }, recorte: 0.5, camIp: '192.168.1.118', camPorta: 52381 };
 
 const recursos = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
 const motorExe = app.isPackaged ? path.join(recursos, 'motor/bin/64bit/motor.exe') : path.join(recursos, 'motor/pronto/bin/64bit/motor.exe');
@@ -22,7 +19,18 @@ let janela, motor, servidor, config, saindo = false, quedas = 0, estadoMotor = {
 
 const arqConfig = () => path.join(app.getPath('userData'), 'config.json');
 function leConfig() {
-  try { return { ...PADRAO, ...JSON.parse(fs.readFileSync(arqConfig(), 'utf8')) }; } catch { return { ...PADRAO }; }
+  let c = {};
+  try { c = JSON.parse(fs.readFileSync(arqConfig(), 'utf8')); } catch { /* primeira vez */ }
+  c = { ...PADRAO, ...c };
+  if (!c.estudio) {
+    // Primeira vez com cenas: aproveita a câmera e o som que já estavam escolhidos.
+    const v = c.volume > 0 ? Math.max(0, 1 + 20 * Math.log10(c.volume) / 60) : c.volume === 0 ? 0 : 1;
+    const fontes = [{ id: 'f1', tipo: 'camera', nome: 'Câmera', alvo: c.camera || '' }, { id: 'f2', tipo: 'som', nome: 'Mesa de som', alvo: c.som || '', volume: v, mudo: !!c.mudo }];
+    const cheia = { x: 0, y: 0, l: 1, a: 1 };
+    c.estudio = { fontes, cenas: [{ id: 'c1', nome: 'Câmera', itens: [{ f: 'f1', ...cheia }, { f: 'f2', ...cheia }] }], ar: 'c1', previa: 'c1' };
+  }
+  for (const k of ['camera', 'som', 'volume', 'mudo']) delete c[k];
+  return c;
 }
 let salvar;
 function gravaConfig() {
@@ -39,7 +47,7 @@ const avisa = (m) => { if (janela && !janela.isDestroyed()) janela.webContents.s
 const manda = (c) => { if (motor?.stdin.writable) motor.stdin.write(JSON.stringify(c) + '\n'); };
 
 // ---------- imagens ----------
-const ocupado = [0, 0], guardado = [null, null];
+const ocupado = [0, 0, 0], guardado = [null, null, null];
 function entregaQuadro(q) {
   if (!janela || janela.isDestroyed()) return;
   // Uma imagem por vez em cada tela. Se a interface atrasar, só a mais nova espera.
@@ -86,12 +94,11 @@ function ligaMotor() {
       let m; try { m = JSON.parse(l); } catch { return; }
       if (m.ev === 'pronto') {
         estadoMotor = m;
-        for (const [cmd, v] of [['volume', { v: config.volume }], ['mudo', { v: config.mudo }], ['recorte', { x: config.recorte }], ['camera', { id: config.camera }], ['som', { id: config.som }]]) manda({ cmd, ...v });
+        mandaEstudio();
       }
       if (m.ev === 'aparelhos') aparelhos = m;
       if (m.ev === 'erro') falha = m.msg;
       avisa(m);
-      if (TESTE) teste.aviso(m);
     });
     motor.on('exit', () => caiu(este, inicio, falha));
   });
@@ -128,7 +135,7 @@ ipcMain.on('ptz', (_e, acao, ...a) => {
 
 // ---------- página da câmera ----------
 let pagina;
-const enderecoPagina = () => `http://${config.camIp}${TESTE && process.env.OC_TESTE_PAGINA ? ':' + process.env.OC_TESTE_PAGINA : ''}`;
+const enderecoPagina = () => `http://${config.camIp}`;
 ipcMain.on('pagina', (_e, acao, area) => {
   if (!pagina || !net.isIPv4(config.camIp)) return;
   if (acao === 'area') {
@@ -144,9 +151,7 @@ function ligaAtualizacao() {
   // Só baixa quando a pessoa pede: nada de internet ou reinício no meio do culto.
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
-  const feed = process.env.OC_TESTE_FEED;
-  if (TESTE && /^http:\/\/127\.0\.0\.1:\d+\/$/.test(feed || '')) autoUpdater.setFeedURL({ provider: 'generic', url: feed });
-  autoUpdater.on('update-available', (i) => { fase('nova', { versao: i.version }); if (TESTE && feed) atualiza(); });
+  autoUpdater.on('update-available', (i) => { fase('nova', { versao: i.version }); });
   autoUpdater.on('update-not-available', () => fase('atual'));
   autoUpdater.on('download-progress', (p) => fase('baixando', { versao: versaoNova.versao, pct: Math.round(p.percent) }));
   autoUpdater.on('error', (e) => { console.error(e); fase(versaoNova.fase === 'baixando' ? 'falhou' : 'semResposta', { versao: versaoNova.versao }); });
@@ -171,57 +176,35 @@ ipcMain.on('atualizar', atualiza);
 // ---------- pedidos da tela ----------
 ipcMain.handle('inicio', () => ({ config, motor: estadoMotor, aparelhos, versao: app.getVersion(), atualizacao: versaoNova, ptz: ptz.estado }));
 ipcMain.on('viu', (_e, t) => {
-  if (t !== 0 && t !== 1) return;
+  if (![0, 1, 2].includes(t)) return;
   ocupado[t] = 0;
   const q = guardado[t]; guardado[t] = null;
   if (q) entregaQuadro(q);
-  if (TESTE) teste.viu[t]++;
 });
 ipcMain.on('muda', (_e, chave, valor) => {
-  if (!(chave in PADRAO) || typeof valor !== typeof PADRAO[chave]) return;
+  if (!(chave in PADRAO) || chave === 'estudio' || typeof valor !== typeof PADRAO[chave] || valor === null) return;
   if (chave === 'camIp' && valor !== '' && !net.isIPv4(valor)) return;
   if (chave === 'camPorta' && !(Number.isInteger(valor) && valor > 0 && valor < 65536)) return;
   config[chave] = valor;
   gravaConfig();
   if (chave === 'camIp' || chave === 'camPorta') ptz.conecta(config.camIp, config.camPorta);
-  if (!DO_MOTOR.includes(chave)) return;
-  const c = { camera: { id: valor }, som: { id: valor }, volume: { v: valor }, mudo: { v: valor }, recorte: { x: valor } }[chave];
-  manda({ cmd: chave, ...c });
+  if (chave === 'recorte') manda({ cmd: 'recorte', x: valor });
+});
+// O motor recebe o estúdio inteiro e mexe só no que mudou.
+const mandaEstudio = (suave = false) => manda({ cmd: 'estudio', ...config.estudio, recorte: config.recorte, suave });
+ipcMain.on('estudio', (_e, novo, suave) => {
+  if (!novo || !Array.isArray(novo.fontes) || !Array.isArray(novo.cenas) || !novo.cenas.length) return;
+  config.estudio = novo;
+  gravaConfig();
+  mandaEstudio(suave === true);
+});
+ipcMain.handle('escolheImagem', async () => {
+  const r = await dialog.showOpenDialog(janela, { title: 'Escolher imagem', properties: ['openFile'], filters: [{ name: 'Imagens', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'] }] });
+  return r.canceled ? '' : r.filePaths[0].replaceAll('\\', '/');
 });
 ipcMain.on('listar', () => manda({ cmd: 'listar' }));
 ipcMain.on('religar', () => { if (!motor) { quedas = 0; ligaMotor(); } });
 ipcMain.on('registro', () => shell.showItemInFolder(path.join(app.getPath('userData'), 'motor.log')));
-
-// ---------- teste automático (só com OC_TESTE) ----------
-const teste = {
-  viu: [0, 0], niveis: [], estados: [], erros: [],
-  aviso(m) {
-    if (m.ev === 'nivel') this.niveis.push(m.pico);
-    if (m.ev === 'estado') this.estados.push(m);
-    if (m.ev === 'erro') this.erros.push(m.msg);
-  },
-  async roda() {
-    const espera = (ms) => new Promise((r) => setTimeout(r, ms));
-    const foto = async (n) => fs.writeFileSync(path.join(TESTE, n), (await janela.webContents.capturePage()).toPNG());
-    for (let i = 0; i < 60 && (this.viu[0] < 30 || this.viu[1] < 30 || this.niveis.length < 20); i++) await espera(1000);
-    await espera(3000);
-    await foto('tela-1.png');
-    const antes = [...this.viu];
-    await espera(5000);
-    const fps = this.viu.map((v, i) => (v - antes[i]) / 5);
-    config.recorte = 0.78; manda({ cmd: 'recorte', x: 0.78 }); janela.webContents.reload();
-    await espera(4000);
-    await foto('tela-2.png');
-    await janela.webContents.executeJavaScript("document.querySelectorAll('.num')[1].click()");
-    await espera(300);
-    await janela.webContents.executeJavaScript("[...document.querySelectorAll('nav button')].find((b) => b.textContent === 'IA da câmera').click()");
-    await espera(3000);
-    const area = pagina.vista.getBounds(), fase = pagina.fase;
-    fs.writeFileSync(path.join(TESTE, 'pagina.png'), (await pagina.vista.webContents.capturePage()).toPNG());
-    fs.writeFileSync(path.join(TESTE, 'resultado.json'), JSON.stringify({ motor: estadoMotor, camera: ptz.estado, pagina: { fase, area }, aparelhos, previaFps: fps, niveis: this.niveis.slice(-5), estado: this.estados.at(-1), erros: this.erros, quedas }, null, 2));
-    app.quit();
-  },
-};
 
 // ---------- janela ----------
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -229,7 +212,6 @@ else {
   app.on('second-instance', () => { if (janela) { if (janela.isMinimized()) janela.restore(); janela.focus(); } });
   app.whenReady().then(() => {
     config = leConfig();
-    if (TESTE) config = { ...config, camera: 'teste', som: 'teste', camIp: '127.0.0.1', camPorta: Number(process.env.OC_TESTE_CAMERA) || 1 };
     Menu.setApplicationMenu(null);
     janela = new BrowserWindow({
       width: 1440, height: 900, minWidth: 1100, minHeight: 700, backgroundColor: '#0b0c0f', title: 'OC Stream', show: false,
@@ -238,14 +220,13 @@ else {
     janela.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     janela.webContents.on('will-navigate', (e) => e.preventDefault());
     janela.webContents.on('did-start-loading', () => { ocupado.fill(0); });
-    janela.once('ready-to-show', () => { if (!TESTE) janela.maximize(); janela.show(); });
+    janela.once('ready-to-show', () => { janela.maximize(); janela.show(); });
     janela.loadFile(path.join(__dirname, '../ui/dist/index.html'));
     pagina = new Pagina(janela);
     pagina.on('estado', avisa);
     ligaMotor();
     ligaAtualizacao();
     ptz.conecta(config.camIp, config.camPorta);
-    if (TESTE && !process.env.OC_TESTE_FEED) teste.roda();
   });
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', (e) => {

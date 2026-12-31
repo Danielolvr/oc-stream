@@ -1,18 +1,27 @@
-import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { Children, Fragment, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/geist/index.css';
 import './estilo.css';
 
 type Aparelho = { id: string; nome: string };
-type Config = { camera: string; som: string; volume: number; mudo: boolean; recorte: number; camIp: string; camPorta: number };
+type Fonte = { id: string; tipo: string; nome: string; alvo: string; texto?: string; volume?: number; mudo?: boolean };
+type Caixa = { x: number; y: number; l: number; a: number };
+type Item = Caixa & { f: string; oculta?: boolean };
+type Cena = { id: string; nome: string; itens: Item[] }; // itens de baixo para cima
+type Estudio = { fontes: Fonte[]; cenas: Cena[]; ar: string; previa: string };
+type Layout = { baixo: number; topo: number[]; base: number[] };
+type Config = { estudio: Estudio; layout: Layout; recorte: number; camIp: string; camPorta: number };
+type Listas = { cameras: Aparelho[]; sons: Aparelho[]; telas: Aparelho[] };
 type Ptz = { fase: string };
-type Aviso = { ev: string; msg?: string; cameras?: Aparelho[]; sons?: Aparelho[]; pico?: number; entrada?: number; fps?: number; cpu?: number; perdidos?: number; camL?: number; camA?: number; fase?: string; versao?: string; pct?: number};
+type Aviso = { ev: string; id?: string; msg?: string; cameras?: Aparelho[]; sons?: Aparelho[]; telas?: Aparelho[]; pico?: number; entrada?: number; fps?: number; cpu?: number; perdidos?: number; tamanhos?: Record<string, number>; fase?: string; versao?: string; pct?: number };
 type Quadro = { tela: number; l: number; a: number; px: Uint8Array<ArrayBuffer> };
 declare global {
   interface Window {
     oc: {
       inicio(): Promise<{ config: Config; motor: Aviso; aparelhos: Aviso | null; versao: string; atualizacao: Aviso; ptz: Ptz }>;
-      muda(chave: keyof Config, valor: string | number | boolean): void;
+      muda(chave: keyof Config, valor: string | number | boolean | Layout): void;
+      estudio(e: Estudio, suave?: boolean): void;
+      escolheImagem(): Promise<string>;
       pagina(acao: string, area?: { x: number; y: number; width: number; height: number } | null): void;
       ptz(acao: string, ...a: (number | boolean)[]): void;
       listar(): void; religar(): void; atualizar(): void; registro(): void;
@@ -24,26 +33,80 @@ declare global {
 
 const TESTE = 'teste';
 
-function Medidor({ mudo }: { mudo: boolean }) {
-  const barra = useRef<HTMLDivElement>(null), texto = useRef<HTMLSpanElement>(null), estouro = useRef<HTMLSpanElement>(null);
+const lim = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+const CHEIA: Caixa = { x: 0, y: 0, l: 1, a: 1 };
+const TIPOS: { tipo: string; nome: string; caixa: Caixa }[] = [
+  { tipo: 'camera', nome: 'Câmera', caixa: CHEIA }, { tipo: 'som', nome: 'Áudio', caixa: CHEIA },
+  { tipo: 'tela', nome: 'Tela do computador', caixa: CHEIA }, { tipo: 'imagem', nome: 'Imagem', caixa: { x: 0.72, y: 0.06, l: 0.22, a: 0.22 } },
+  { tipo: 'texto', nome: 'Texto', caixa: { x: 0.06, y: 0.76, l: 0.5, a: 0.14 } },
+];
+const DES: Record<string, string> = {
+  mais: 'M12 5v14M5 12h14', menos: 'M5 12h14', sobe: 'M6 15l6-6 6 6', desce: 'M6 9l6 6 6-6', nome: 'M4 20h4L19 9l-4-4L4 16z', ajusta: 'M4 8h9M17 8h3M4 16h3M11 16h9M15 5v6M9 13v6',
+  olho: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6', fechado: 'M3 3l18 18M6 7c-2.600 2-4 5-4 5s4 7 10 7c1.700 0 3.200-.5 4.500-1.300M10 5.200A9 9 0 0112 5c6 0 10 7 10 7s-.8 1.500-2.300 3.100',
+  som: 'M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 010 6M18.500 6.500a8 8 0 010 11', mudo: 'M4 9v6h4l5 4V5L8 9zM17 9.500l5 5M22 9.500l-5 5',
+  camera: 'M3 7h12v10H3zM15 11l6-4v10l-6-4', tela: 'M3 5h18v11H3zM9 20h6M12 16v4', imagem: 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6', texto: 'M5 6h14M12 6v13',
+};
+const Icone = ({ n }: { n: string }) => <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={DES[n]} /></svg>;
+const Bt = ({ n, t, faz, off }: { n: string; t: string; faz: () => void; off?: boolean }) => <button className="ic" title={t} aria-label={t} disabled={off} onClick={faz}><Icone n={n} /></button>;
+
+// A barra mostra o som e também é o volume: arraste o pino.
+function Som({ f, muda }: { f: Fonte; muda: (m: Partial<Fonte>) => void }) {
+  const barra = useRef<HTMLDivElement>(null), texto = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     let ate = 0;
     return window.oc.aoAvisar((m) => {
-      if (m.ev !== 'nivel' || !barra.current || !texto.current || !estouro.current) return;
+      if (m.ev !== 'nivel' || m.id !== f.id || !barra.current || !texto.current) return;
       const db = Math.max(-60, m.pico ?? -100);
       if ((m.entrada ?? -100) > -0.5) ate = Date.now() + 1500;
       barra.current.style.transform = `scaleX(${(db + 60) / 60})`;
       barra.current.style.background = db > -3 ? '#ff4b45' : db > -9 ? '#ffb648' : '#43c47a';
-      texto.current.textContent = db <= -60 ? 'sem som' : `${Math.round(db)} dB`;
-      estouro.current.hidden = Date.now() > ate;
+      texto.current.textContent = Date.now() < ate ? 'estourando, baixe na mesa' : db <= -60 ? 'sem som' : `${Math.round(db)} dB`;
     });
-  }, []);
-  return (
-    <div className={mudo ? 'medidor apagado' : 'medidor'}>
-      <div className="trilho"><div ref={barra} className="barra" /></div>
-      <div className="linha m"><span ref={texto}>sem som</span><span ref={estouro} className="estouro" hidden>Som estourando, baixe na mesa</span></div>
-    </div>
-  );
+  }, [f.id]);
+  return <div className={f.mudo ? 'som mudo' : 'som'}><button className="ic" aria-pressed={!!f.mudo} aria-label={f.mudo ? 'Ativar o som' : 'Deixar mudo'} title={f.mudo ? 'Ativar o som' : 'Deixar mudo'} onClick={() => muda({ mudo: !f.mudo })}><Icone n={f.mudo ? 'mudo' : 'som'} /></button>
+    <div className="somDir"><div className="linha entre"><span className="corta">{f.nome}</span><span className="m" ref={texto}>{f.alvo ? 'sem som' : 'escolha a entrada'}</span></div>
+      <div className="trilho"><div ref={barra} className="nivel" /><input type="range" aria-label={`Volume de ${f.nome}`} min={0} max={1} step={0.005} value={f.volume ?? 1} onChange={(e) => muda({ volume: Number(e.target.value) })} /></div></div></div>;
+}
+
+// Colunas com divisórias que se arrastam. As partes são proporcionais à janela.
+function Colunas({ partes, muda, children }: { partes: number[]; muda: (p: number[], fim: boolean) => void; children: ReactNode }) {
+  const base = useRef<HTMLDivElement>(null), ini = useRef<{ x: number; p: number[] } | null>(null), ult = useRef(partes);
+  ult.current = partes;
+  const anda = (i: number, de: number[], px: number, fim: boolean) => {
+    const total = de.reduce((a, b) => a + b, 0), porPx = total / (base.current!.clientWidth || 1), min = 120 * porPx, par = de[i] + de[i + 1];
+    const v = lim(de[i] + px * porPx, Math.min(min, par / 2), Math.max(par - min, par / 2)), n = [...de];
+    n[i] = v; n[i + 1] = par - v; muda(n, fim);
+  };
+  const filhos = Children.toArray(children);
+  return <div className="colunas" ref={base}>{filhos.map((c, i) => <Fragment key={i}><div className="coluna" style={{ flexGrow: partes[i] ?? 1 }}>{c}</div>
+    {i < filhos.length - 1 && <div className="div" role="separator" aria-orientation="vertical" aria-label="Arraste para mudar a largura" tabIndex={0}
+      onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); ini.current = { x: e.clientX, p: partes }; }}
+      onPointerMove={(e) => { if (ini.current) anda(i, ini.current.p, e.clientX - ini.current.x, false); }}
+      onLostPointerCapture={() => { if (ini.current) { ini.current = null; muda(ult.current, true); } }}
+      onKeyDown={(e) => { const d = { ArrowLeft: -20, ArrowRight: 20 }[e.key]; if (d) { e.preventDefault(); anda(i, partes, d, true); } }} />}</Fragment>)}</div>;
+}
+
+function Janela({ titulo, fecha, children }: { titulo: string; fecha: () => void; children: ReactNode }) {
+  const d = useRef<HTMLDialogElement>(null);
+  useEffect(() => { d.current!.showModal(); }, []);
+  return <dialog ref={d} aria-label={titulo} onClose={fecha} onClick={(e) => { if (e.target === e.currentTarget) fecha(); }}><div className="janela"><div className="linha entre"><h2>{titulo}</h2><button className="discreto" onClick={fecha}>Fechar</button></div>{children}</div></dialog>;
+}
+
+function Ajustes({ f, fontes, listas, muda, enche, fecha }: { f: Fonte; fontes: Fonte[]; listas: Listas; muda: (m: Partial<Fonte>) => void; enche: () => void; fecha: () => void }) {
+  useEffect(() => { window.oc.listar(); }, []); // procura aparelho ligado agora há pouco
+  const l = ({ camera: listas.cameras, som: listas.sons, tela: listas.telas } as Record<string, Aparelho[]>)[f.tipo];
+  const usada = (id: string) => f.tipo !== 'tela' && fontes.find((o) => o.id !== f.id && o.tipo === f.tipo && o.alvo === id);
+  return <Janela titulo={f.nome} fecha={fecha}>
+    <label>Nome<input value={f.nome} maxLength={40} onChange={(e) => muda({ nome: e.target.value })} /></label>
+    {l && <label>{f.tipo === 'camera' ? 'Câmera ou placa de captura' : f.tipo === 'som' ? 'Entrada de som' : 'Qual tela'}<select autoFocus value={f.alvo} onChange={(e) => muda({ alvo: e.target.value })}>
+      <option value="">Escolher…</option>
+      {l.map((a) => { const u = usada(a.id); return <option key={a.id} value={a.id} disabled={!!u}>{a.id === 'default' ? 'Entrada padrão do Windows' : a.nome}{u ? ` (já usada em ${u.nome})` : ''}</option>; })}
+      {f.tipo !== 'tela' && <option value={TESTE}>{f.tipo === 'som' ? 'Som de teste' : 'Imagem de teste'}</option>}
+      {f.alvo && f.alvo !== TESTE && !l.some((a) => a.id === f.alvo) && <option value={f.alvo}>Desconectada (a última usada)</option>}</select></label>}
+    {f.tipo === 'texto' && <label>Texto<textarea autoFocus rows={3} value={f.texto ?? ''} onChange={(e) => muda({ texto: e.target.value })} /></label>}
+    {f.tipo === 'imagem' && <div className="linha"><button onClick={async () => { const a = await window.oc.escolheImagem(); if (a) muda({ alvo: a }); }}>Escolher imagem</button><span className="m corta">{f.alvo.split('/').pop()}</span></div>}
+    {f.tipo !== 'som' && f.tipo !== 'texto' && <button className="esq" onClick={enche}>Encher a tela</button>}
+  </Janela>;
 }
 
 // Bolinha que se arrasta e volta ao centro. Repete o pedido enquanto está fora do
@@ -103,18 +166,18 @@ function Numero({ n, desligado }: { n: number; desligado: boolean }) {
     onClick={() => { if (gravou.current) { gravou.current = false; return; } window.oc.ptz('vai', n); }}>{fase === 'gravou' ? 'Gravou' : n}</button>;
 }
 
-function Controle({ ptz, cfg, muda }: { ptz: Ptz; cfg: Config; muda: <K extends keyof Config>(k: K, v: Config[K]) => void }) {
+function Controle({ ptz, cfg, muda }: { ptz: Ptz; cfg: Config; muda: (k: 'camIp' | 'camPorta', v: never) => void }) {
   const [ajuste, setAjuste] = useState(false), [ip, setIp] = useState(cfg.camIp), [porta, setPorta] = useState(String(cfg.camPorta));
   const oc = window.oc, off = ptz.fase !== 'ligada', para = () => oc.ptz('move', 0, 0, 0, 1);
   const valido = /^(\d{1,3}\.){3}\d{1,3}$/.test(ip) && ip.split('.').every((n) => Number(n) < 256) && Number(porta) > 0 && Number(porta) < 65536;
   const estado = ({ ligada: 'Conectada', semResposta: 'Sem resposta', procurando: 'Procurando…' } as Record<string, string>)[ptz.fase] ?? 'Desligada';
   return <div className="g">
-    <div className="linha entre"><h2>Mover a câmera</h2><button className="discreto linha" onClick={() => setAjuste(!ajuste)}><span className={`ponto ${ptz.fase === 'ligada' ? 'ok' : ptz.fase === 'semResposta' ? 'ruim' : ''}`} />{ajuste ? 'Fechar' : estado}</button></div>
-    {ajuste ? <form className="ajuste" onSubmit={(e) => { e.preventDefault(); if (!valido) return; if (Number(porta) !== cfg.camPorta || ip === cfg.camIp) muda('camPorta', Number(porta)); if (ip !== cfg.camIp) muda('camIp', ip); setAjuste(false); }}>
+    <div className="linha entre topo"><h2>Mover a câmera</h2><button className="discreto linha" onClick={() => setAjuste(!ajuste)}><span className={`ponto ${ptz.fase === 'ligada' ? 'ok' : ptz.fase === 'semResposta' ? 'ruim' : ''}`} />{ajuste ? 'Fechar' : estado}</button></div>
+    {ajuste ? <form className="ajuste" onSubmit={(e) => { e.preventDefault(); if (!valido) return; if (Number(porta) !== cfg.camPorta || ip === cfg.camIp) muda('camPorta', Number(porta) as never); if (ip !== cfg.camIp) muda('camIp', ip as never); setAjuste(false); }}>
       <label>Endereço<input value={ip} onChange={(e) => setIp(e.target.value.trim())} /></label><label>Porta<input value={porta} onChange={(e) => setPorta(e.target.value.trim())} /></label><button disabled={!valido}>Conectar</button></form>
-    : <div className="mover"><Alavanca nome="Mover a câmera, arraste ou use as setas" desligado={off} mexe={(x, y) => oc.ptz('move', x, y, 0, 3)} solta={para} />
+    : <div className="caixaMover"><div className="mover"><Alavanca nome="Mover a câmera, arraste ou use as setas" desligado={off} mexe={(x, y) => oc.ptz('move', x, y, 0, 3)} solta={para} />
       <Alavanca so="y" nome="Zoom, arraste para cima ou para baixo" desligado={off} mexe={(_x, y) => oc.ptz('move', 0, 0, -y, 3)} solta={para} />
-      <div className="numeros">{[1, 2, 3, 4, 5, 6].map((n) => <Numero key={n} n={n} desligado={off} />)}</div></div>}
+      <div className="numeros">{[1, 2, 3, 4, 5, 6].map((n) => <Numero key={n} n={n} desligado={off} />)}</div></div></div>}
   </div>;
 }
 
@@ -135,25 +198,31 @@ function App() {
   const [ptz, setPtz] = useState<Ptz>({ fase: 'procurando' });
   const [cfg, setCfg] = useState<Config | null>(null);
   const [motor, setMotor] = useState<Aviso>({ ev: 'ligando' });
-  const [lista, setLista] = useState<{ cameras: Aparelho[]; sons: Aparelho[] }>({ cameras: [], sons: [] });
+  const [listas, setListas] = useState<Listas>({ cameras: [], sons: [], telas: [] });
   const [estado, setEstado] = useState<Aviso | null>(null);
   const [erro, setErro] = useState('');
   const [versao, setVersao] = useState('');
   const [nova, setNova] = useState<Aviso>({ ev: 'atualizacao', fase: 'procurando' });
-  const telas = [useRef<HTMLCanvasElement>(null), useRef<HTMLCanvasElement>(null)];
+  const [sel, setSel] = useState('');
+  const [aberto, setAberto] = useState(''); // '', 'mais' ou a fonte em ajuste
+  const [renomeia, setRenomeia] = useState('');
+  const telas = [useRef<HTMLCanvasElement>(null), useRef<HTMLCanvasElement>(null), useRef<HTMLCanvasElement>(null)];
   const arrasto = useRef<{ x: number; r: number } | null>(null);
-  const camDesde = useRef(Date.now());
+  const caixa = useRef<{ x: number; y: number; i: Item; cresce: boolean } | null>(null);
+  const atual = useRef<Config | null>(null);
+  atual.current = cfg;
 
   useEffect(() => {
-    const guarda = (m: Aviso) => setLista({ cameras: m.cameras ?? [], sons: m.sons ?? [] });
+    const guarda = (m: Aviso) => setListas({ cameras: m.cameras ?? [], sons: m.sons ?? [], telas: m.telas ?? [] });
     const tira = window.oc.aoAvisar((m) => {
+      if (m.ev === 'nivel') return;
       if (m.ev === 'aparelhos') guarda(m);
       else if (m.ev === 'estado') setEstado(m);
       else if (m.ev === 'erro') setErro(m.msg ?? '');
       else if (m.ev === 'atualizacao') setNova(m);
       else if (m.ev === 'pagina') setPag(m);
       else if (m.ev === 'camera') setPtz(m as unknown as Ptz);
-      else if (m.ev !== 'nivel') { setMotor(m); if (m.ev === 'pronto') setErro(''); }
+      else { setMotor(m); if (m.ev === 'pronto') setErro(''); }
     });
     window.oc.inicio().then((i) => { setCfg(i.config); setMotor(i.motor); setVersao(i.versao); setNova(i.atualizacao); setPtz(i.ptz); if (i.aparelhos) guarda(i.aparelhos); });
     return tira;
@@ -167,72 +236,118 @@ function App() {
   }), []);
 
   if (!cfg) return null;
-  const muda = <K extends keyof Config>(k: K, v: Config[K]) => {
-    if (k === 'camera') { camDesde.current = Date.now(); setErro(''); setEstado((e) => e && { ...e, camL: 0, camA: 0 }); }
-    if (k === 'som') setErro('');
-    setCfg((c) => c && { ...c, [k]: v });
-    window.oc.muda(k, v);
+  const muda = <K extends 'layout' | 'recorte' | 'camIp' | 'camPorta'>(k: K, v: Config[K], grava = true) => { setCfg((c) => c && { ...c, [k]: v }); if (grava) window.oc.muda(k, v); };
+  const est = cfg.estudio, cena = est.cenas.find((c) => c.id === est.previa) ?? est.cenas[0];
+  // Parte sempre do mais novo: arrastar gera pedidos mais rápido do que a tela redesenha.
+  const poe = (faz: (e: Estudio) => Estudio, suave = false) => {
+    const n = { ...atual.current!, estudio: faz(atual.current!.estudio) };
+    atual.current = n; setCfg(n); window.oc.estudio(n.estudio, suave);
   };
+  const naCena = (faz: (i: Item[]) => Item[]) => poe((e) => {
+    const cenas = e.cenas.map((c) => c.id === e.previa ? { ...c, itens: faz(c.itens) } : c), usadas = new Set(cenas.flatMap((c) => c.itens.map((i) => i.f)));
+    return { ...e, cenas, fontes: e.fontes.filter((f) => usadas.has(f.id)) };
+  });
+  const mudaFonte = (id: string, m: Partial<Fonte>) => poe((e) => ({ ...e, fontes: e.fontes.map((f) => f.id === id ? { ...f, ...m } : f) }));
+  const mudaItem = (id: string, m: Partial<Item>) => naCena((l) => l.map((i) => i.f === id ? { ...i, ...m } : i));
+  const move = <T,>(l: T[], i: number, d: number) => { const n = [...l], j = i + d; if (j >= 0 && j < n.length) [n[i], n[j]] = [n[j], n[i]]; return n; };
+  const novoId = (p: string, l: { id: string }[]) => { let n = 1; while (l.some((o) => o.id === p + n)) n++; return p + n; };
+  const corta = (suave: boolean) => { if (est.ar !== est.previa) poe((e) => ({ ...e, ar: e.previa, previa: e.ar }), suave); };
+  const novaCena = () => {
+    const id = novoId('c', est.cenas);
+    // Já nasce com o áudio da cena atual, para o culto não ficar mudo na troca.
+    poe((e) => ({ ...e, previa: id, cenas: [...e.cenas, { id, nome: `Cena ${e.cenas.length + 1}`, itens: cena.itens.filter((i) => e.fontes.find((f) => f.id === i.f)?.tipo === 'som') }] }));
+    setSel(''); setRenomeia(id);
+  };
+  const tiraCena = () => { if (est.cenas.length > 1 && cena.id !== est.ar) poe((e) => { const cenas = e.cenas.filter((c) => c.id !== cena.id), u = new Set(cenas.flatMap((c) => c.itens.map((i) => i.f))); return { ...e, cenas, previa: e.ar, fontes: e.fontes.filter((f) => u.has(f.id)) }; }); };
+  const cria = (t: typeof TIPOS[number]) => {
+    const id = novoId('f', est.fontes), n = est.fontes.filter((f) => f.tipo === t.tipo).length;
+    poe((e) => ({ ...e, fontes: [...e.fontes, { id, tipo: t.tipo, nome: n ? `${t.nome} ${n + 1}` : t.nome, alvo: '', ...(t.tipo === 'som' ? { volume: 1, mudo: false } : t.tipo === 'texto' ? { texto: 'Digite aqui' } : {}) }], cenas: e.cenas.map((c) => c.id === e.previa ? { ...c, itens: [...c.itens, { f: id, ...t.caixa }] } : c) }));
+    setSel(id); setAberto(id);
+  };
+  const fonte = (id: string) => est.fontes.find((f) => f.id === id);
   const pronto = motor.ev === 'pronto';
-  const temImagem = !!estado?.camL;
-  const semResposta = !!cfg.camera && !temImagem && Date.now() - camDesde.current > 6000;
-  const sumiu = (id: string, l: Aparelho[]) => !!id && id !== TESTE && !l.some((a) => a.id === id);
-  const opcoes = (id: string, l: Aparelho[], t: string) => <>
-    <option value="">Escolher…</option>
-    {l.map((a) => <option key={a.id} value={a.id}>{a.id === 'default' ? 'Entrada padrão do Windows' : a.nome}</option>)}
-    <option value={TESTE}>{t}</option>
-    {sumiu(id, l) && <option value={id}>Desconectada (a última usada)</option>}
-  </>;
+  const selItem = cena.itens.find((i) => i.f === sel), selI = cena.itens.findIndex((i) => i.f === sel), cenaI = est.cenas.indexOf(cena);
+  const doAr = est.cenas.find((c) => c.id === est.ar)?.itens ?? [];
+  const sons = est.fontes.filter((f) => f.tipo === 'som' && [...doAr, ...cena.itens].some((i) => i.f === f.id));
+  const camDaCena = cena.itens.map((i) => fonte(i.f)).find((f) => f?.tipo === 'camera'), semImagem = camDaCena && !estado?.tamanhos?.[camDaCena.id];
+  const cheia = (i: Item) => i.l > 0.99 && i.a > 0.99;
 
   const pega = (e: PointerEvent<HTMLCanvasElement>) => { e.currentTarget.setPointerCapture(e.pointerId); arrasto.current = { x: e.clientX, r: cfg.recorte }; };
-  const move = (e: PointerEvent<HTMLCanvasElement>) => {
+  const desliza = (e: PointerEvent<HTMLCanvasElement>) => {
     if (!arrasto.current) return;
-    const prop = temImagem ? estado!.camL! / estado!.camA! : 16 / 9;
-    const sobra = e.currentTarget.clientHeight * prop - e.currentTarget.clientWidth;
-    if (sobra > 0) muda('recorte', Math.min(1, Math.max(0, arrasto.current.r - (e.clientX - arrasto.current.x) / sobra)));
+    const sobra = e.currentTarget.clientHeight * 16 / 9 - e.currentTarget.clientWidth;
+    if (sobra > 0) muda('recorte', lim(arrasto.current.r - (e.clientX - arrasto.current.x) / sobra, 0, 1));
   };
+  // Prévia: clique escolhe a fonte; a escolhida se arrasta, e o canto muda o tamanho.
+  const toca = (e: PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect(), x = (e.clientX - r.x) / r.width, y = (e.clientY - r.y) / r.height;
+    const canto = (e.target as HTMLElement).className === 'canto';
+    const em = canto ? selItem : [...cena.itens].reverse().find((i) => !i.oculta && fonte(i.f)?.tipo !== 'som' && x >= i.x && x <= i.x + i.l && y >= i.y && y <= i.y + i.a);
+    setSel(em?.f ?? '');
+    if (!em || (!canto && (em.f !== sel || cheia(em)))) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    caixa.current = { x, y, i: em, cresce: canto };
+  };
+  const arrasta = (e: PointerEvent<HTMLDivElement>) => {
+    const c = caixa.current;
+    if (!c) return;
+    const r = e.currentTarget.getBoundingClientRect(), dx = (e.clientX - r.x) / r.width - c.x, dy = (e.clientY - r.y) / r.height - c.y;
+    if (c.cresce) { const k = Math.max(0.05 / c.i.l, (c.i.l + dx) / c.i.l); mudaItem(c.i.f, { l: c.i.l * k, a: c.i.a * k }); return; }
+    const gruda = (v: number, t: number) => [0, 1 - t, (1 - t) / 2].find((a) => Math.abs(v - a) < 0.012) ?? v;
+    mudaItem(c.i.f, { x: gruda(c.i.x + dx, c.i.l), y: gruda(c.i.y + dy, c.i.a) });
+  };
+  const altura = (v: number) => Math.round(lim(v, 170, Math.max(170, window.innerHeight - 300)));
+  const teclaAltura = (e: KeyboardEvent) => { const d = { ArrowUp: 20, ArrowDown: -20 }[e.key]; if (d) { e.preventDefault(); muda('layout', { ...cfg.layout, baixo: altura(cfg.layout.baixo + d) }); } };
 
   return (
     <div className="app">
       <header><h1>OC Stream</h1><nav>{['Estúdio', 'IA da câmera'].map((n) => <button key={n} aria-current={aba === n ? 'page' : undefined} onClick={() => setAba(n)}>{n}</button>)}</nav>
-        <span className="direita linha"><span className={`ponto ${pronto ? 'ok' : motor.ev === 'parado' ? 'ruim' : ''}`} />{pronto ? 'Motor ligado' : motor.ev === 'parado' ? 'Motor parado' : 'Ligando o motor…'}</span>
+        <span className="direita linha m"><span>Ainda não transmite nem grava</span><span title={`${Math.round(estado?.fps ?? 0)} quadros por segundo, ${estado?.perdidos ?? 0} atrasados`} className="linha"><span className={`ponto ${pronto ? 'ok' : motor.ev === 'parado' ? 'ruim' : ''}`} />{pronto ? `Processador ${(estado?.cpu ?? 0).toFixed(0)}%` : motor.ev === 'parado' ? 'Motor parado' : 'Ligando…'}</span><span>{versao}</span>
+          {nova.fase === 'nova' || nova.fase === 'falhou' ? <button className="forte" title="O programa fecha e abre sozinho" onClick={() => window.oc.atualizar()}>{nova.fase === 'nova' ? `Atualizar para a ${nova.versao}` : 'Atualização falhou, tentar de novo'}</button> : nova.fase === 'baixando' ? <b>Baixando {nova.pct}%</b> : nova.fase === 'instalando' && <b>Instalando…</b>}</span>
       </header>
 
       {(motor.ev === 'parado' || erro) && <div className="alerta" role="alert"><span>{motor.ev === 'parado' ? motor.msg : erro}</span>
         {motor.ev === 'parado' ? <button onClick={() => window.oc.registro()}>Abrir relatório</button> : <button onClick={() => setErro('')}>Fechar</button>}
         {motor.ev === 'parado' && <button className="forte" onClick={() => window.oc.religar()}>Tentar de novo</button>}</div>}
 
-      {['nova', 'baixando', 'instalando', 'falhou'].includes(nova.fase!) && <div className="novidade" role="status">
-        <span>{nova.fase === 'nova' ? `Versão ${nova.versao} disponível. O programa fecha e abre sozinho.` : nova.fase === 'baixando' ? `Baixando a versão ${nova.versao}: ${nova.pct}%` : nova.fase === 'instalando' ? 'Instalando. O OC Stream já volta.' : 'O download parou. Confira a internet e tente de novo.'}</span>
-        {(nova.fase === 'nova' || nova.fase === 'falhou') && <button className="forte" onClick={() => window.oc.atualizar()}>{nova.fase === 'nova' ? 'Atualizar agora' : 'Tentar de novo'}</button>}</div>}
-
       {aba === 'IA da câmera' && <PaginaCamera fase={pag.fase!} />}
       <main hidden={aba !== 'Estúdio'}>
-      <section className="telas">
-        <figure><figcaption><b>Horizontal</b><span className="m">YouTube, 1920 × 1080</span></figcaption>
-          <div className="moldura h"><canvas ref={telas[0]} role="img" aria-label="Imagem horizontal" />
-            {pronto && !temImagem && <p>{!cfg.camera ? 'Escolha a câmera aqui embaixo' : semResposta ? 'A câmera não mandou imagem. Veja se ela está ligada e se o OBS ou o Streamlabs está aberto usando a placa.' : 'Abrindo a câmera…'}</p>}</div></figure>
-        <figure><figcaption><b>Vertical</b><span className="m">Instagram</span></figcaption>
-          <div className="moldura v"><canvas ref={telas[1]} role="img" aria-label="Imagem vertical, arraste para enquadrar" onPointerDown={pega} onPointerMove={move} onPointerUp={() => { arrasto.current = null; }} onPointerCancel={() => { arrasto.current = null; }} /></div></figure>
-      </section>
+        <section className="cima"><Colunas partes={cfg.layout.topo} muda={(topo, fim) => muda('layout', { ...cfg.layout, topo }, fim)}>
+          <figure><figcaption><span className="corta">Prévia: {cena.nome}</span></figcaption><div className="vaga"><div className="moldura h" onPointerDown={toca} onPointerMove={arrasta} onLostPointerCapture={() => { caixa.current = null; }}>
+            <canvas ref={telas[2]} role="img" aria-label="Prévia da próxima cena" />
+            {pronto && semImagem && <p>{camDaCena.alvo ? 'Esperando a imagem da câmera. Se o OBS ou o Streamlabs estiver aberto, feche.' : <button onPointerDown={(e) => e.stopPropagation()} onClick={() => setAberto(camDaCena.id)}>Escolher a câmera</button>}</p>}
+            {pronto && !cena.itens.some((i) => fonte(i.f)?.tipo !== 'som') && <p><button onPointerDown={(e) => e.stopPropagation()} onClick={() => setAberto('mais')}>Adicionar fonte</button></p>}
+            {selItem && fonte(sel)?.tipo !== 'som' && !selItem.oculta && <div className="caixa" style={{ left: `${selItem.x * 100}%`, top: `${selItem.y * 100}%`, width: `${selItem.l * 100}%`, height: `${selItem.a * 100}%` }}><i className="canto" /></div>}</div></div></figure>
+          <figure><figcaption><span className="corta vivo">No ar: {est.cenas.find((c) => c.id === est.ar)?.nome}</span><span className="linha cortes"><button className="forte" disabled={est.ar === est.previa} onClick={() => corta(false)}>Cortar</button><button disabled={est.ar === est.previa} onClick={() => corta(true)}>Suave</button></span></figcaption>
+            <div className="vaga"><div className="moldura h"><canvas ref={telas[0]} role="img" aria-label="Imagem no ar, horizontal" /></div></div></figure>
+          <figure><figcaption><span className="corta">Vertical no ar</span></figcaption><div className="vaga"><div className="moldura v"><canvas ref={telas[1]} role="img" title="Arraste para enquadrar" aria-label="Imagem vertical, arraste para enquadrar" onPointerDown={pega} onPointerMove={desliza} onLostPointerCapture={() => { arrasto.current = null; }} /></div></div></figure>
+        </Colunas></section>
 
-      <section className="paineis">
-        <div className="g"><h2>Imagem</h2>
-          <div className="linha"><select aria-label="Câmera" value={cfg.camera} disabled={!pronto} onChange={(e) => muda('camera', e.target.value)}>{opcoes(cfg.camera, lista.cameras, 'Imagem de teste')}</select>
-            <button disabled={!pronto} onClick={() => window.oc.listar()}>Atualizar lista</button></div>
-          <span className="m">{temImagem ? `Recebendo ${estado!.camL} × ${estado!.camA}` : 'Sem imagem'}</span>
-          <div className="linha fim"><label className="cresce">Posição do vertical<input type="range" min={0} max={1} step={0.002} value={cfg.recorte} onChange={(e) => muda('recorte', Number(e.target.value))} /></label>
-            <button onClick={() => muda('recorte', 0.5)}>Centralizar</button></div></div>
-        <div className="g"><h2>Áudio</h2>
-          <select aria-label="Entrada de som" value={cfg.som} disabled={!pronto} onChange={(e) => muda('som', e.target.value)}>{opcoes(cfg.som, lista.sons, 'Som de teste')}</select>
-          <Medidor key={cfg.som} mudo={cfg.mudo} />
-          <div className="linha fim"><input type="range" aria-label="Volume" min={0} max={1} step={0.01} value={cfg.volume} onChange={(e) => muda('volume', Number(e.target.value))} />
-            <button className={cfg.mudo ? 'mudo' : ''} aria-pressed={cfg.mudo} onClick={() => muda('mudo', !cfg.mudo)}>{cfg.mudo ? 'Ativar' : 'Mudo'}</button></div></div>
-        <Controle ptz={ptz} cfg={cfg} muda={muda} />
-      </section>
+        <div className="div deitada" role="separator" aria-orientation="horizontal" aria-label="Arraste para mudar a altura" tabIndex={0} onKeyDown={teclaAltura}
+          onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+          onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) muda('layout', { ...cfg.layout, baixo: altura(e.currentTarget.parentElement!.getBoundingClientRect().bottom - e.clientY - 5) }, false); }}
+          onLostPointerCapture={() => window.oc.muda('layout', atual.current!.layout)} />
+
+        <section className="baixo" style={{ height: cfg.layout.baixo }}><Colunas partes={cfg.layout.base} muda={(base, fim) => muda('layout', { ...cfg.layout, base }, fim)}>
+          <div className="g"><div className="topo linha"><h2>Cenas</h2></div>
+            <ul>{est.cenas.map((c) => <li key={c.id} className={`${c.id === cena.id ? 'sel' : ''} ${c.id === est.ar ? 'ar' : ''}`}>{renomeia === c.id
+              ? <input autoFocus aria-label="Nome da cena" defaultValue={c.nome} maxLength={40} onFocus={(e) => e.target.select()} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur(); }} onBlur={(e) => { const n = e.target.value.trim(); setRenomeia(''); if (n) poe((x) => ({ ...x, cenas: x.cenas.map((o) => o.id === c.id ? { ...o, nome: n } : o) })); }} />
+              : <button className="nome" title="Um clique: prévia. Dois cliques: no ar." aria-pressed={c.id === cena.id} onClick={() => { setSel(''); poe((e) => ({ ...e, previa: c.id })); }} onDoubleClick={() => poe((e) => e.ar === c.id ? e : { ...e, ar: c.id, previa: e.ar })}><span className="corta">{c.nome}</span></button>}</li>)}</ul>
+            <div className="barraIc"><Bt n="mais" t="Nova cena" faz={novaCena} /><Bt n="menos" t={cena.id === est.ar ? 'A cena que está no ar não pode ser apagada' : 'Apagar a cena'} off={est.cenas.length < 2 || cena.id === est.ar} faz={tiraCena} /><Bt n="nome" t="Mudar o nome" faz={() => setRenomeia(cena.id)} /><span className="direita" />
+              <Bt n="sobe" t="Subir" off={cenaI < 1} faz={() => poe((e) => ({ ...e, cenas: move(e.cenas, cenaI, -1) }))} /><Bt n="desce" t="Descer" off={cenaI >= est.cenas.length - 1} faz={() => poe((e) => ({ ...e, cenas: move(e.cenas, cenaI, 1) }))} /></div></div>
+          <div className="g"><div className="topo linha"><h2 className="corta">Fontes de {cena.nome}</h2></div>
+            <ul>{[...cena.itens].reverse().map((i) => { const f = fonte(i.f); return f && <li key={i.f} className={i.f === sel ? 'sel' : ''}><button className="nome" aria-pressed={i.f === sel} onClick={() => setSel(i.f)} onDoubleClick={() => setAberto(i.f)}><Icone n={f.tipo} /><span className="corta">{f.nome}</span></button><Bt n={i.oculta ? 'fechado' : 'olho'} t={i.oculta ? 'Mostrar' : 'Esconder'} faz={() => mudaItem(i.f, { oculta: !i.oculta })} /></li>; })}</ul>
+            <div className="barraIc"><Bt n="mais" t="Adicionar fonte" faz={() => setAberto('mais')} /><Bt n="menos" t="Tirar da cena" off={!selItem} faz={() => { naCena((l) => l.filter((i) => i.f !== sel)); setSel(''); }} /><Bt n="ajusta" t="Escolher aparelho e ajustar" off={!selItem} faz={() => setAberto(sel)} /><span className="direita" />
+              <Bt n="sobe" t="Trazer para a frente" off={selI < 0 || selI === cena.itens.length - 1} faz={() => naCena((l) => move(l, selI, 1))} /><Bt n="desce" t="Levar para trás" off={selI < 1} faz={() => naCena((l) => move(l, selI, -1))} /></div></div>
+          <div className="g"><div className="topo linha"><h2>Áudio</h2></div><div className="sons">{sons.map((f) => <Som key={f.id + f.alvo} f={f} muda={(m) => mudaFonte(f.id, m)} />)}{!sons.length && <span className="m">Nenhum áudio nesta cena.</span>}</div></div>
+          <Controle ptz={ptz} cfg={cfg} muda={muda} />
+        </Colunas></section>
       </main>
 
-      <footer className="m"><span>{Math.round(estado?.fps ?? 0)} quadros/s</span><span>Processador {(estado?.cpu ?? 0).toFixed(0)}%</span><span>Quadros atrasados: {estado?.perdidos ?? 0}</span><span className="direita">Ainda não transmite nem grava</span><span>Versão {versao}{nova.fase === 'atual' ? ', atualizada' : ''}</span></footer>
+      {aberto === 'mais' && <Janela titulo="Adicionar fonte" fecha={() => setAberto('')}>
+        <div className="tipos">{TIPOS.map((t) => <button key={t.tipo} onClick={() => cria(t)}><Icone n={t.tipo} />{t.nome}</button>)}</div>
+        {est.fontes.some((f) => !cena.itens.some((i) => i.f === f.id)) && <><h2>Já criadas em outras cenas</h2><div className="tipos">{est.fontes.filter((f) => !cena.itens.some((i) => i.f === f.id)).map((f) => <button key={f.id} onClick={() => { naCena((l) => { const n = { f: f.id, ...TIPOS.find((t) => t.tipo === f.tipo)!.caixa }; return f.tipo === 'camera' ? [n, ...l] : [...l, n]; }); setSel(f.id); setAberto(''); }}><Icone n={f.tipo} /><span className="corta">{f.nome}</span></button>)}</div></>}</Janela>}
+      {aberto && aberto !== 'mais' && fonte(aberto) && <Ajustes key={aberto} f={fonte(aberto)!} fontes={est.fontes} listas={listas} muda={(m) => mudaFonte(aberto, m)} enche={() => mudaItem(aberto, CHEIA)} fecha={() => setAberto('')} />}
     </div>
   );
 }

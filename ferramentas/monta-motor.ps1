@@ -22,7 +22,7 @@ New-Item "$fora\bin\64bit", "$fora\data", "$fora\core" -ItemType Directory | Out
 Get-ChildItem "$obs\bin\64bit\*" -Include *.dll | Where-Object { $_.Name -notmatch '^(Qt|obs-frontend|obs-scripting|lua|python)' } | Copy-Item -Destination "$fora\bin\64bit"
 Copy-Item "$obs\data\libobs" "$fora\data" -Recurse
 # Desde o OBS 33 cada modulo vem em core\<nome>, com os dados junto.
-foreach ($p in 'image-source', 'win-dshow', 'win-wasapi') {
+foreach ($p in 'image-source', 'win-dshow', 'win-wasapi', 'win-capture', 'obs-text', 'obs-transitions') {
   if (-not (Test-Path "$obs\core\$p\$p.dll")) {
     Get-ChildItem $obs -Recurse -Depth 2 | Select-Object -ExpandProperty FullName | Out-Host
     throw "Modulo $p nao encontrado no OBS"

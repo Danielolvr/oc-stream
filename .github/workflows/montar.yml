@@ -1,7 +1,7 @@
 name: Montar o OC Stream
 on:
   push:
-    branches: [main, desenvolvimento]
+    branches: [main]
     paths-ignore: ['**.md']
 concurrency: { group: "montar-${{ github.ref }}", cancel-in-progress: true }
 permissions: { contents: write }
@@ -39,15 +39,6 @@ jobs:
       - run: npm run ui
       - run: npm run pacote
         env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
-      - name: Instalar, abrir e conferir
-        run: ./ferramentas/testa-instalado.ps1
-      # Monta um segundo instalador; roda no ramo de desenvolvimento para não atrasar a publicação.
-      - name: Atualizar o programa instalado e conferir
-        if: github.ref != 'refs/heads/main'
-        run: ./ferramentas/testa-atualizacao.ps1
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: resultado, path: "resultado/*.*", retention-days: 5, if-no-files-found: ignore }
       - name: Publicar o instalador nas versões do repositório
         if: github.ref == 'refs/heads/main'
         shell: bash

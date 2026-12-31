@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('oc', {
   inicio: () => ipcRenderer.invoke('inicio'),
   muda: (chave, valor) => ipcRenderer.send('muda', chave, valor),
+  estudio: (e, suave) => ipcRenderer.send('estudio', e, suave),
+  escolheImagem: () => ipcRenderer.invoke('escolheImagem'),
   listar: () => ipcRenderer.send('listar'),
   religar: () => ipcRenderer.send('religar'),
   ptz: (acao, ...a) => ipcRenderer.send('ptz', acao, ...a),

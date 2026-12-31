@@ -6,7 +6,7 @@ Estúdio de transmissão da OChurch: uma operação, dois formatos (horizontal e
 
 Em **Releases**, baixe `OC-Stream-Instalador-….exe` e abra. O Windows avisa que o editor é desconhecido, porque o programa não tem assinatura digital paga: **Mais informações** e **Executar assim mesmo**.
 
-## Versão 0.4
+## Versão 0.5
 
 Pronto: câmera (uma captura, dois enquadramentos), som com medidor, volume e mudo, ajuste manual do vertical, escolhas salvas, atualização pelo próprio programa, controle da câmera por VISCA (direção, zoom e posições 1 a 6), página da câmera dentro do programa.
 
