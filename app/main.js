@@ -6,8 +6,10 @@ const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
 const readline = require('node:readline');
+const { Camera } = require('./camera.js');
 
-const PADRAO = { camera: '', som: '', volume: 1, mudo: false, recorte: 0.5 };
+const PADRAO = { camera: '', som: '', volume: 1, mudo: false, recorte: 0.5, camIp: '192.168.1.118', camPorta: 52381, posicoes: ['Púlpito', 'Palco todo', 'Louvor', 'Close', 'Posição 5', 'Posição 6'] };
+const DO_MOTOR = ['camera', 'som', 'volume', 'mudo', 'recorte'];
 const TESTE = process.env.OC_TESTE; // pasta onde o teste automático grava o resultado
 if (TESTE) app.setPath('userData', path.join(TESTE, 'dados'));
 
@@ -112,6 +114,24 @@ function desligaMotor() {
   });
 }
 
+// ---------- câmera ----------
+const ptz = new Camera();
+ptz.on('estado', (e) => avisa(e));
+ptz.on('recusou', () => avisa({ ev: 'cameraRecusou' }));
+ipcMain.on('ptz', (_e, acao, ...a) => {
+  if (ptz.estado.fase !== 'ligada') return;
+  const n = Number(a[0]);
+  if (acao === 'move') ptz.move(Number(a[0]) || 0, Number(a[1]) || 0, Number(a[2]) || 0, Number(a[3]) || 3);
+  else if (acao === 'foca') ptz.foca(n || 0);
+  else if (acao === 'focoAuto') ptz.focoAuto();
+  else if (acao === 'brilho') ptz.brilho(n);
+  else if (acao === 'contraluz') ptz.contraluz(a[0] === true);
+  else if (acao === 'centro') ptz.centro();
+  else if (acao === 'vai' && n >= 1 && n <= 6) ptz.vai(n);
+  else if (acao === 'guarda' && n >= 1 && n <= 6) ptz.guardaPosicao(n);
+  else if (acao === 'ia') ptz.ia(a[0] === true);
+});
+
 // ---------- atualização ----------
 let versaoNova = { ev: 'atualizacao', fase: 'procurando' };
 function fase(f, extra) { versaoNova = { ev: 'atualizacao', fase: f, ...extra }; avisa(versaoNova); }
@@ -145,7 +165,7 @@ function atualiza() {
 ipcMain.on('atualizar', atualiza);
 
 // ---------- pedidos da tela ----------
-ipcMain.handle('inicio', () => ({ config, motor: estadoMotor, aparelhos, versao: app.getVersion(), atualizacao: versaoNova }));
+ipcMain.handle('inicio', () => ({ config, motor: estadoMotor, aparelhos, versao: app.getVersion(), atualizacao: versaoNova, ptz: ptz.estado }));
 ipcMain.on('viu', (_e, t) => {
   if (t !== 0 && t !== 1) return;
   ocupado[t] = 0;
@@ -155,8 +175,16 @@ ipcMain.on('viu', (_e, t) => {
 });
 ipcMain.on('muda', (_e, chave, valor) => {
   if (!(chave in PADRAO) || typeof valor !== typeof PADRAO[chave]) return;
+  if (chave === 'camIp' && valor !== '' && !net.isIPv4(valor)) return;
+  if (chave === 'camPorta' && !(Number.isInteger(valor) && valor > 0 && valor < 65536)) return;
+  if (chave === 'posicoes') {
+    if (!Array.isArray(valor) || valor.length !== 6) return;
+    valor = valor.map((v, i) => String(v).trim().slice(0, 24) || `Posição ${i + 1}`);
+  }
   config[chave] = valor;
   gravaConfig();
+  if (chave === 'camIp' || chave === 'camPorta') ptz.conecta(config.camIp, config.camPorta);
+  if (!DO_MOTOR.includes(chave)) return;
   const c = { camera: { id: valor }, som: { id: valor }, volume: { v: valor }, mudo: { v: valor }, recorte: { x: valor } }[chave];
   manda({ cmd: chave, ...c });
 });
@@ -184,7 +212,10 @@ const teste = {
     config.recorte = 0.78; manda({ cmd: 'recorte', x: 0.78 }); janela.webContents.reload();
     await espera(4000);
     await foto('tela-2.png');
-    fs.writeFileSync(path.join(TESTE, 'resultado.json'), JSON.stringify({ motor: estadoMotor, aparelhos, previaFps: fps, niveis: this.niveis.slice(-5), estado: this.estados.at(-1), erros: this.erros, quedas }, null, 2));
+    await janela.webContents.executeJavaScript("[...document.querySelectorAll('nav button')].find((b) => b.textContent === 'Câmera').click()");
+    await espera(1500);
+    await foto('tela-3.png');
+    fs.writeFileSync(path.join(TESTE, 'resultado.json'), JSON.stringify({ motor: estadoMotor, camera: ptz.estado, aparelhos, previaFps: fps, niveis: this.niveis.slice(-5), estado: this.estados.at(-1), erros: this.erros, quedas }, null, 2));
     app.quit();
   },
 };
@@ -195,7 +226,7 @@ else {
   app.on('second-instance', () => { if (janela) { if (janela.isMinimized()) janela.restore(); janela.focus(); } });
   app.whenReady().then(() => {
     config = leConfig();
-    if (TESTE) config = { ...config, camera: 'teste', som: 'teste' };
+    if (TESTE) config = { ...config, camera: 'teste', som: 'teste', camIp: '127.0.0.1', camPorta: Number(process.env.OC_TESTE_CAMERA) || 1 };
     Menu.setApplicationMenu(null);
     janela = new BrowserWindow({
       width: 1440, height: 900, minWidth: 1100, minHeight: 700, backgroundColor: '#0b0c0f', title: 'OC Stream', show: false,
@@ -208,6 +239,7 @@ else {
     janela.loadFile(path.join(__dirname, '../ui/dist/index.html'));
     ligaMotor();
     ligaAtualizacao();
+    ptz.conecta(config.camIp, config.camPorta);
     if (TESTE && !process.env.OC_TESTE_FEED) teste.roda();
   });
   app.on('window-all-closed', () => app.quit());
@@ -216,6 +248,8 @@ else {
     e.preventDefault();
     saindo = true;
     gravaJa();
+    ptz.para();
+    setTimeout(() => ptz.desconecta(), 200);
     desligaMotor().then(() => { servidor?.close(); app.exit(0); });
   });
 }

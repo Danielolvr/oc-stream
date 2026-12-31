@@ -1,17 +1,19 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/geist/index.css';
 import './estilo.css';
 
 type Aparelho = { id: string; nome: string };
-type Config = { camera: string; som: string; volume: number; mudo: boolean; recorte: number };
+type Config = { camera: string; som: string; volume: number; mudo: boolean; recorte: number; camIp: string; camPorta: number; posicoes: string[] };
+type Ptz = { fase: string; foco: string; brilho: number; contraluz: boolean; ia: boolean | null };
 type Aviso = { ev: string; msg?: string; cameras?: Aparelho[]; sons?: Aparelho[]; pico?: number; entrada?: number; fps?: number; cpu?: number; perdidos?: number; camL?: number; camA?: number; fase?: string; versao?: string; pct?: number };
 type Quadro = { tela: number; l: number; a: number; px: Uint8Array<ArrayBuffer> };
 declare global {
   interface Window {
     oc: {
-      inicio(): Promise<{ config: Config; motor: Aviso; aparelhos: Aviso | null; versao: string; atualizacao: Aviso }>;
-      muda(chave: keyof Config, valor: string | number | boolean): void;
+      inicio(): Promise<{ config: Config; motor: Aviso; aparelhos: Aviso | null; versao: string; atualizacao: Aviso; ptz: Ptz }>;
+      muda(chave: keyof Config, valor: string | number | boolean | string[]): void;
+      ptz(acao: string, ...a: (number | boolean)[]): void;
       listar(): void; religar(): void; atualizar(): void; registro(): void;
       aoAvisar(f: (m: Aviso) => void): () => void;
       aoVer(f: (q: Quadro) => void): () => void;
@@ -43,7 +45,60 @@ function Medidor({ mudo }: { mudo: boolean }) {
   );
 }
 
+const SETAS: ([number, number, string] | null)[] = [[-1, -1, 'cima e esquerda'], [0, -1, 'cima'], [1, -1, 'cima e direita'], [-1, 0, 'esquerda'], null, [1, 0, 'direita'], [-1, 1, 'baixo e esquerda'], [0, 1, 'baixo'], [1, 1, 'baixo e direita']];
+
+// Botão que age enquanto está apertado e repete o pedido, para a câmera saber que a tela segue viva.
+function Segura({ faz, solta, nome, classe, children, desligado }: { faz: () => void; solta: () => void; nome: string; classe?: string; children: ReactNode; desligado: boolean }) {
+  const t = useRef(0);
+  const fim = () => { if (t.current) { clearInterval(t.current); t.current = 0; solta(); } };
+  const ini = () => { if (t.current) return; faz(); t.current = window.setInterval(faz, 250); };
+  useEffect(() => { window.addEventListener('blur', fim); return () => { window.removeEventListener('blur', fim); fim(); }; }, []);
+  useEffect(() => { if (desligado) fim(); }, [desligado]);
+  return <button className={classe} aria-label={nome} disabled={desligado}
+    onPointerDown={(e) => { if (e.button === 0) { e.currentTarget.setPointerCapture(e.pointerId); ini(); } }} onPointerUp={fim} onPointerCancel={fim} onLostPointerCapture={fim}
+    onKeyDown={(e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); ini(); } }} onKeyUp={fim} onBlur={fim}>{children}</button>;
+}
+
+function Controle({ ptz, cfg, muda }: { ptz: Ptz; cfg: Config; muda: <K extends keyof Config>(k: K, v: Config[K]) => void }) {
+  const [vel, setVel] = useState(3), [ajuste, setAjuste] = useState(false), [ip, setIp] = useState(cfg.camIp), [porta, setPorta] = useState(String(cfg.camPorta));
+  const velRef = useRef(vel); velRef.current = vel;
+  const oc = window.oc, off = ptz.fase !== 'ligada', para = () => oc.ptz('move', 0, 0, 0, 1);
+  const valido = /^(\d{1,3}\.){3}\d{1,3}$/.test(ip) && ip.split('.').every((n) => Number(n) < 256) && Number(porta) > 0 && Number(porta) < 65536;
+  return <div className="g controle">
+    <div className="linha entre"><h2>Controle da câmera</h2><span className="linha estado"><span className={`ponto ${ptz.fase === 'ligada' ? 'ok' : ptz.fase === 'semResposta' ? 'ruim' : ''}`} />{ptz.fase === 'ligada' ? 'Conectada' : ptz.fase === 'semResposta' ? 'Sem resposta' : ptz.fase === 'procurando' ? 'Procurando…' : 'Desligada'}</span></div>
+    {(ajuste || ptz.fase === 'semResposta') && <form className="ajuste" onSubmit={(e) => { e.preventDefault(); if (!valido) return; if (ip === cfg.camIp) muda('camPorta', Number(porta)); else { if (Number(porta) !== cfg.camPorta) muda('camPorta', Number(porta)); muda('camIp', ip); } setAjuste(false); }}>
+      <label>Endereço<input value={ip} onChange={(e) => setIp(e.target.value.trim())} /></label><label>Porta<input value={porta} onChange={(e) => setPorta(e.target.value.trim())} /></label><button disabled={!valido}>Conectar</button></form>}
+    <div className="mover"><div className="disco">{SETAS.map((s, i) => s
+      ? <Segura key={i} classe="seta" nome={`Mover para ${s[2]}`} desligado={off} faz={() => oc.ptz('move', s[0], s[1], 0, velRef.current)} solta={para}><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" style={{ transform: `rotate(${Math.atan2(s[0], -s[1])}rad)` }}><path d="M12 5v14M6 11l6-6 6 6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg></Segura>
+      : <button key={i} className="forte centro" disabled={off} onClick={() => oc.ptz('centro')}>Centro</button>)}</div>
+      <div className="zoom"><Segura nome="Aproximar" desligado={off} faz={() => oc.ptz('move', 0, 0, 1, velRef.current)} solta={para}>Zoom +</Segura><Segura nome="Afastar" desligado={off} faz={() => oc.ptz('move', 0, 0, -1, velRef.current)} solta={para}>Zoom −</Segura></div></div>
+    <label className="linha">Velocidade<input type="range" min={1} max={5} value={vel} onChange={(e) => setVel(Number(e.target.value))} /></label>
+    <div className="bloco"><div className="linha entre"><h2>Foco</h2><span className="m">{ptz.foco === 'auto' ? 'Automático' : 'Manual'}</span></div>
+      <div className="tres"><Segura nome="Focar mais perto" desligado={off} faz={() => oc.ptz('foca', -1)} solta={() => oc.ptz('foca', 0)}>Perto</Segura><button className={ptz.foco === 'auto' ? 'marcado' : ''} disabled={off} onClick={() => oc.ptz('focoAuto')}>Automático</button><Segura nome="Focar mais longe" desligado={off} faz={() => oc.ptz('foca', 1)} solta={() => oc.ptz('foca', 0)}>Longe</Segura></div></div>
+    <div className="bloco"><div className="linha entre"><h2>Brilho</h2><span className="m">{ptz.brilho > 0 ? `+${ptz.brilho}` : ptz.brilho}</span></div>
+      <input type="range" aria-label="Brilho" min={-7} max={7} value={ptz.brilho} disabled={off} onChange={(e) => oc.ptz('brilho', Number(e.target.value))} />
+      <div className="dois"><button className={ptz.contraluz ? 'marcado' : ''} aria-pressed={ptz.contraluz} disabled={off} onClick={() => oc.ptz('contraluz', !ptz.contraluz)}>Contraluz</button><button disabled={off} onClick={() => { oc.ptz('brilho', 0); oc.ptz('contraluz', false); }}>Voltar ao normal</button></div></div>
+    {ptz.ia !== null && <button className={ptz.ia ? 'marcado' : ''} aria-pressed={ptz.ia} disabled={off} onClick={() => oc.ptz('ia', !ptz.ia)}>IA da câmera: {ptz.ia ? 'ligada' : 'desligada'}</button>}
+    {ptz.fase === 'ligada' && !ajuste && <button className="discreto fim" onClick={() => setAjuste(true)}>{cfg.camIp}, porta {cfg.camPorta}</button>}
+  </div>;
+}
+
+function Posicoes({ ptz, cfg, muda }: { ptz: Ptz; cfg: Config; muda: <K extends keyof Config>(k: K, v: Config[K]) => void }) {
+  const [salvando, setSalvando] = useState(false), [nome, setNome] = useState(''), [qual, setQual] = useState(0), [ultima, setUltima] = useState(0);
+  const off = ptz.fase !== 'ligada';
+  const sai = () => { setSalvando(false); setQual(0); };
+  return <div className="g posicoes">
+    <div className="linha entre"><h2>{!salvando ? 'Posições salvas' : qual ? `Salvar na posição ${qual}` : 'Onde salvar a posição de agora?'}</h2>{salvando && <button onClick={sai}>Cancelar</button>}</div>
+    {qual ? <form className="linha" onSubmit={(e) => { e.preventDefault(); window.oc.ptz('guarda', qual); muda('posicoes', cfg.posicoes.map((p, i) => i === qual - 1 ? nome.trim() || p : p)); setUltima(qual); sai(); }}>
+      <input autoFocus maxLength={24} aria-label="Nome da posição" value={nome} onChange={(e) => setNome(e.target.value)} /><button className="forte" disabled={off}>Salvar por cima</button></form>
+      : <div className="seis">{cfg.posicoes.map((p, i) => <button key={i} className={!salvando && ultima === i + 1 ? 'marcado' : ''} disabled={off} onClick={() => { if (salvando) { setQual(i + 1); setNome(p); } else { setUltima(i + 1); window.oc.ptz('vai', i + 1); } }}>{p}</button>)}</div>}
+    <div className="linha fim"><span className="m">{qual ? 'O que estava salvo neste número da câmera será trocado.' : 'São os mesmos números 1 a 6 da memória da câmera.'}</span>{!salvando && <button className="direita" disabled={off} onClick={() => setSalvando(true)}>Salvar posição de agora</button>}</div>
+  </div>;
+}
+
 function App() {
+  const [aba, setAba] = useState('Estúdio');
+  const [ptz, setPtz] = useState<Ptz>({ fase: 'procurando', foco: 'auto', brilho: 0, contraluz: false, ia: null });
   const [cfg, setCfg] = useState<Config | null>(null);
   const [motor, setMotor] = useState<Aviso>({ ev: 'ligando' });
   const [lista, setLista] = useState<{ cameras: Aparelho[]; sons: Aparelho[] }>({ cameras: [], sons: [] });
@@ -62,9 +117,11 @@ function App() {
       else if (m.ev === 'estado') setEstado(m);
       else if (m.ev === 'erro') setErro(m.msg ?? '');
       else if (m.ev === 'atualizacao') setNova(m);
+      else if (m.ev === 'camera') setPtz(m as unknown as Ptz);
+      else if (m.ev === 'cameraRecusou') setErro('A câmera não aceitou esse ajuste agora. Se for o brilho, deixe a exposição dela em Automático.');
       else if (m.ev !== 'nivel') { setMotor(m); if (m.ev === 'pronto') setErro(''); }
     });
-    window.oc.inicio().then((i) => { setCfg(i.config); setMotor(i.motor); setVersao(i.versao); setNova(i.atualizacao); if (i.aparelhos) guarda(i.aparelhos); });
+    window.oc.inicio().then((i) => { setCfg(i.config); setMotor(i.motor); setVersao(i.versao); setNova(i.atualizacao); setPtz(i.ptz); if (i.aparelhos) guarda(i.aparelhos); });
     return tira;
   }, []);
 
@@ -103,18 +160,19 @@ function App() {
 
   return (
     <div className="app">
-      <header><h1>OC Stream</h1><span className="m">Estúdio</span>
+      <header><h1>OC Stream</h1><nav>{['Estúdio', 'Câmera'].map((n) => <button key={n} aria-current={aba === n ? 'page' : undefined} onClick={() => setAba(n)}>{n}</button>)}</nav>
         <span className="direita linha"><span className={`ponto ${pronto ? 'ok' : motor.ev === 'parado' ? 'ruim' : ''}`} />{pronto ? 'Motor ligado' : motor.ev === 'parado' ? 'Motor parado' : 'Ligando o motor…'}</span>
       </header>
 
       {(motor.ev === 'parado' || erro) && <div className="alerta" role="alert"><span>{motor.ev === 'parado' ? motor.msg : erro}</span>
-        <button onClick={() => window.oc.registro()}>Abrir relatório</button>
+        {motor.ev === 'parado' ? <button onClick={() => window.oc.registro()}>Abrir relatório</button> : <button onClick={() => setErro('')}>Fechar</button>}
         {motor.ev === 'parado' && <button className="forte" onClick={() => window.oc.religar()}>Tentar de novo</button>}</div>}
 
       {['nova', 'baixando', 'instalando', 'falhou'].includes(nova.fase!) && <div className="novidade" role="status">
         <span>{nova.fase === 'nova' ? `Versão ${nova.versao} disponível. O programa fecha e abre sozinho.` : nova.fase === 'baixando' ? `Baixando a versão ${nova.versao}: ${nova.pct}%` : nova.fase === 'instalando' ? 'Instalando. O OC Stream já volta.' : 'O download parou. Confira a internet e tente de novo.'}</span>
         {(nova.fase === 'nova' || nova.fase === 'falhou') && <button className="forte" onClick={() => window.oc.atualizar()}>{nova.fase === 'nova' ? 'Atualizar agora' : 'Tentar de novo'}</button>}</div>}
 
+      <main className={aba === 'Câmera' ? 'camera' : 'estudio'}>
       <section className="telas">
         <figure><figcaption><b>Horizontal</b><span className="m">YouTube, 1920 × 1080</span></figcaption>
           <div className="moldura h"><canvas ref={telas[0]} role="img" aria-label="Imagem horizontal" />
@@ -123,7 +181,7 @@ function App() {
           <div className="moldura v"><canvas ref={telas[1]} role="img" aria-label="Imagem vertical, arraste para enquadrar" onPointerDown={pega} onPointerMove={move} onPointerUp={() => { arrasto.current = null; }} onPointerCancel={() => { arrasto.current = null; }} /></div></figure>
       </section>
 
-      <section className="paineis">
+      {aba === 'Câmera' ? <><Posicoes ptz={ptz} cfg={cfg} muda={muda} /><Controle ptz={ptz} cfg={cfg} muda={muda} /></> : <section className="paineis">
         <div className="g"><h2>Câmera</h2>
           <select aria-label="Câmera" value={cfg.camera} disabled={!pronto} onChange={(e) => muda('camera', e.target.value)}>{opcoes(cfg.camera, lista.cameras, 'Imagem de teste')}</select>
           <span className="m">{temImagem ? `Recebendo ${estado!.camL} × ${estado!.camA}` : 'Sem imagem'}</span>
@@ -140,7 +198,8 @@ function App() {
             <button className={cfg.mudo ? 'mudo' : ''} aria-pressed={cfg.mudo} onClick={() => muda('mudo', !cfg.mudo)}>{cfg.mudo ? 'Ativar' : 'Mudo'}</button></div></div>
         <div className="g"><h2>Ainda não tem nesta versão</h2>
           <span className="m">Transmitir, gravar, cenas, GC, Holyrics e seguir o pregador. Entram nas próximas atualizações.</span></div>
-      </section>
+      </section>}
+      </main>
 
       <footer className="m"><span>{Math.round(estado?.fps ?? 0)} quadros/s</span><span>Processador {(estado?.cpu ?? 0).toFixed(0)}%</span><span>Quadros atrasados: {estado?.perdidos ?? 0}</span><span className="direita">Versão {versao}{nova.fase === 'atual' ? ', atualizada' : ''}</span></footer>
     </div>

@@ -31,3 +31,23 @@ input[type=range]{width:100%;height:24px;margin:0;accent-color:#f3f4f6}
 .medidor .linha{justify-content:space-between}.estouro{color:#ffb0ac}
 .alerta{flex:none;display:flex;align-items:center;gap:12px;padding:10px 10px 10px 16px;border-radius:14px;background:rgba(229,67,61,.17);border:1px solid #e5433d}.alerta span{flex:1}
 .novidade{flex:none;display:flex;align-items:center;gap:12px;min-height:56px;padding:6px 7px 6px 16px;border-radius:14px;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.2)}.novidade span{flex:1}
+
+main{flex:1;min-height:0;display:flex;flex-direction:column;gap:12px}
+main.camera{display:grid;grid-template-columns:minmax(0,1fr) 380px;grid-template-rows:minmax(0,1fr) auto}
+main.camera .controle{grid-column:2;grid-row:1/3;height:auto;overflow:auto;gap:14px}
+main.camera .posicoes{height:214px}
+nav{display:flex;gap:4px}nav button{border:0;background:none;color:#b4b9c3}nav button[aria-current]{color:#fff;background:rgba(255,255,255,.1)}
+.controle>*{flex:none}.estado{gap:8px;font-size:13px}
+.mover{display:grid;grid-template-columns:220px 1fr;gap:18px}
+.disco{width:220px;height:220px;border-radius:50%;padding:10px;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12)}
+.disco button{height:auto;padding:0;border-radius:18px;display:grid;place-items:center;touch-action:none}
+.seta{border:0;background:none}.seta:active,.zoom button:active,.tres button:active{background:#f3f4f6;color:#101216}
+.disco .centro{font-size:13px;font-weight:600}
+.zoom{display:grid;gap:12px}.zoom button{height:auto;touch-action:none}
+.bloco{display:flex;flex-direction:column;gap:10px;border-top:1px solid rgba(255,255,255,.08);padding-top:14px}
+.dois,.tres,.seis{display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}.tres,.seis{grid-template-columns:repeat(3,minmax(0,1fr))}
+.dois button,.tres button,.seis button{padding:0 6px;overflow:hidden;text-overflow:ellipsis}
+.marcado{border-color:#f3f4f6;background:rgba(255,255,255,.14)}
+.discreto{border:0;background:none;color:#a2a8b3;font-size:13px;height:32px}
+input:not([type=range]){height:42px;min-width:0;width:100%;padding:0 12px;border-radius:12px;border:1px solid rgba(255,255,255,.22);background:rgba(0,0,0,.35);color:#fff;font:inherit}
+.ajuste{display:grid;grid-template-columns:1fr 84px auto;gap:8px;align-items:end}.ajuste label{display:grid;gap:4px;font-size:13px}.ajuste button{padding:0 12px}
