@@ -1,5 +1,6 @@
 // OC Stream: janela do programa. Abre o motor, repassa as imagens e guarda as escolhas.
 const { app, BrowserWindow, ipcMain, Menu, shell } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const net = require('node:net');
@@ -111,8 +112,40 @@ function desligaMotor() {
   });
 }
 
+// ---------- atualização ----------
+let versaoNova = { ev: 'atualizacao', fase: 'procurando' };
+function fase(f, extra) { versaoNova = { ev: 'atualizacao', fase: f, ...extra }; avisa(versaoNova); }
+function ligaAtualizacao() {
+  if (!app.isPackaged) return;
+  // Só baixa quando a pessoa pede: nada de internet ou reinício no meio do culto.
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = false;
+  const feed = process.env.OC_TESTE_FEED;
+  if (TESTE && /^http:\/\/127\.0\.0\.1:\d+\/$/.test(feed || '')) autoUpdater.setFeedURL({ provider: 'generic', url: feed });
+  autoUpdater.on('update-available', (i) => { fase('nova', { versao: i.version }); if (TESTE && feed) atualiza(); });
+  autoUpdater.on('update-not-available', () => fase('atual'));
+  autoUpdater.on('download-progress', (p) => fase('baixando', { versao: versaoNova.versao, pct: Math.round(p.percent) }));
+  autoUpdater.on('error', (e) => { console.error(e); fase(versaoNova.fase === 'baixando' ? 'falhou' : 'semResposta', { versao: versaoNova.versao }); });
+  autoUpdater.on('update-downloaded', async () => {
+    fase('instalando', { versao: versaoNova.versao });
+    saindo = true;
+    gravaJa();
+    await desligaMotor(); // solta os arquivos do motor antes de trocar
+    autoUpdater.quitAndInstall(true, true);
+  });
+  const procura = () => { if (!['baixando', 'instalando'].includes(versaoNova.fase)) autoUpdater.checkForUpdates().catch(() => {}); };
+  procura();
+  setInterval(procura, 4 * 3600 * 1000);
+}
+function atualiza() {
+  if (!['nova', 'falhou'].includes(versaoNova.fase)) return;
+  fase('baixando', { versao: versaoNova.versao, pct: 0 });
+  autoUpdater.downloadUpdate().catch(() => {});
+}
+ipcMain.on('atualizar', atualiza);
+
 // ---------- pedidos da tela ----------
-ipcMain.handle('inicio', () => ({ config, motor: estadoMotor, aparelhos, versao: app.getVersion() }));
+ipcMain.handle('inicio', () => ({ config, motor: estadoMotor, aparelhos, versao: app.getVersion(), atualizacao: versaoNova }));
 ipcMain.on('viu', (_e, t) => {
   if (t !== 0 && t !== 1) return;
   ocupado[t] = 0;
@@ -174,7 +207,8 @@ else {
     janela.once('ready-to-show', () => { if (!TESTE) janela.maximize(); janela.show(); });
     janela.loadFile(path.join(__dirname, '../ui/dist/index.html'));
     ligaMotor();
-    if (TESTE) teste.roda();
+    ligaAtualizacao();
+    if (TESTE && !process.env.OC_TESTE_FEED) teste.roda();
   });
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', (e) => {

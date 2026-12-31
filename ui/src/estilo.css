@@ -30,3 +30,4 @@ input[type=range]{width:100%;height:24px;margin:0;accent-color:#f3f4f6}
 .barra{height:100%;transform:scaleX(0);transform-origin:left;background:#43c47a}
 .medidor .linha{justify-content:space-between}.estouro{color:#ffb0ac}
 .alerta{flex:none;display:flex;align-items:center;gap:12px;padding:10px 10px 10px 16px;border-radius:14px;background:rgba(229,67,61,.17);border:1px solid #e5433d}.alerta span{flex:1}
+.novidade{flex:none;display:flex;align-items:center;gap:12px;min-height:56px;padding:6px 7px 6px 16px;border-radius:14px;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.2)}.novidade span{flex:1}

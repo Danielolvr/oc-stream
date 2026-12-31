@@ -1,7 +1,7 @@
 {
   "name": "oc-stream",
   "productName": "OC Stream",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Estúdio de transmissão horizontal e vertical da OChurch",
   "author": "OChurch",
   "license": "GPL-2.0-or-later",
@@ -26,14 +26,48 @@
   "build": {
     "appId": "br.ochurch.ocstream",
     "productName": "OC Stream",
-    "directories": { "output": "saida", "buildResources": "assets" },
-    "files": ["app/**", "ui/dist/**", "package.json", "LICENSE"],
-    "extraResources": [
-      { "from": "motor/pronto", "to": "motor" },
-      { "from": "assets/teste.png", "to": "teste.png" }
+    "directories": {
+      "output": "saida",
+      "buildResources": "assets"
+    },
+    "files": [
+      "app/**",
+      "ui/dist/**",
+      "package.json",
+      "LICENSE"
     ],
-    "electronLanguages": ["pt-BR", "en-US"],
-    "win": { "icon": "assets/icone.ico", "target": "nsis" },
-    "nsis": { "oneClick": true, "perMachine": false, "artifactName": "OC-Stream-Instalador-${version}.${ext}", "createDesktopShortcut": "always", "deleteAppDataOnUninstall": false }
+    "extraResources": [
+      {
+        "from": "motor/pronto",
+        "to": "motor"
+      },
+      {
+        "from": "assets/teste.png",
+        "to": "teste.png"
+      }
+    ],
+    "electronLanguages": [
+      "pt-BR",
+      "en-US"
+    ],
+    "win": {
+      "icon": "assets/icone.ico",
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "OC-Stream-Instalador-${version}.${ext}",
+      "createDesktopShortcut": "always",
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "Danielolvr",
+      "repo": "oc-stream"
+    }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

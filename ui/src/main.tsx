@@ -5,14 +5,14 @@ import './estilo.css';
 
 type Aparelho = { id: string; nome: string };
 type Config = { camera: string; som: string; volume: number; mudo: boolean; recorte: number };
-type Aviso = { ev: string; msg?: string; cameras?: Aparelho[]; sons?: Aparelho[]; pico?: number; entrada?: number; fps?: number; cpu?: number; perdidos?: number; camL?: number; camA?: number };
+type Aviso = { ev: string; msg?: string; cameras?: Aparelho[]; sons?: Aparelho[]; pico?: number; entrada?: number; fps?: number; cpu?: number; perdidos?: number; camL?: number; camA?: number; fase?: string; versao?: string; pct?: number };
 type Quadro = { tela: number; l: number; a: number; px: Uint8Array<ArrayBuffer> };
 declare global {
   interface Window {
     oc: {
-      inicio(): Promise<{ config: Config; motor: Aviso; aparelhos: Aviso | null; versao: string }>;
+      inicio(): Promise<{ config: Config; motor: Aviso; aparelhos: Aviso | null; versao: string; atualizacao: Aviso }>;
       muda(chave: keyof Config, valor: string | number | boolean): void;
-      listar(): void; religar(): void; registro(): void;
+      listar(): void; religar(): void; atualizar(): void; registro(): void;
       aoAvisar(f: (m: Aviso) => void): () => void;
       aoVer(f: (q: Quadro) => void): () => void;
     };
@@ -50,6 +50,7 @@ function App() {
   const [estado, setEstado] = useState<Aviso | null>(null);
   const [erro, setErro] = useState('');
   const [versao, setVersao] = useState('');
+  const [nova, setNova] = useState<Aviso>({ ev: 'atualizacao', fase: 'procurando' });
   const telas = [useRef<HTMLCanvasElement>(null), useRef<HTMLCanvasElement>(null)];
   const arrasto = useRef<{ x: number; r: number } | null>(null);
   const camDesde = useRef(Date.now());
@@ -60,9 +61,10 @@ function App() {
       if (m.ev === 'aparelhos') guarda(m);
       else if (m.ev === 'estado') setEstado(m);
       else if (m.ev === 'erro') setErro(m.msg ?? '');
+      else if (m.ev === 'atualizacao') setNova(m);
       else if (m.ev !== 'nivel') { setMotor(m); if (m.ev === 'pronto') setErro(''); }
     });
-    window.oc.inicio().then((i) => { setCfg(i.config); setMotor(i.motor); setVersao(i.versao); if (i.aparelhos) guarda(i.aparelhos); });
+    window.oc.inicio().then((i) => { setCfg(i.config); setMotor(i.motor); setVersao(i.versao); setNova(i.atualizacao); if (i.aparelhos) guarda(i.aparelhos); });
     return tira;
   }, []);
 
@@ -109,6 +111,10 @@ function App() {
         <button onClick={() => window.oc.registro()}>Abrir relatório</button>
         {motor.ev === 'parado' && <button className="forte" onClick={() => window.oc.religar()}>Tentar de novo</button>}</div>}
 
+      {['nova', 'baixando', 'instalando', 'falhou'].includes(nova.fase!) && <div className="novidade" role="status">
+        <span>{nova.fase === 'nova' ? `Versão ${nova.versao} disponível. O programa fecha e abre sozinho.` : nova.fase === 'baixando' ? `Baixando a versão ${nova.versao}: ${nova.pct}%` : nova.fase === 'instalando' ? 'Instalando. O OC Stream já volta.' : 'O download parou. Confira a internet e tente de novo.'}</span>
+        {(nova.fase === 'nova' || nova.fase === 'falhou') && <button className="forte" onClick={() => window.oc.atualizar()}>{nova.fase === 'nova' ? 'Atualizar agora' : 'Tentar de novo'}</button>}</div>}
+
       <section className="telas">
         <figure><figcaption><b>Horizontal</b><span className="m">YouTube, 1920 × 1080</span></figcaption>
           <div className="moldura h"><canvas ref={telas[0]} role="img" aria-label="Imagem horizontal" />
@@ -136,7 +142,7 @@ function App() {
           <span className="m">Transmitir, gravar, cenas, GC, Holyrics e seguir o pregador. Entram nas próximas atualizações.</span></div>
       </section>
 
-      <footer className="m"><span>{Math.round(estado?.fps ?? 0)} quadros/s</span><span>Processador {(estado?.cpu ?? 0).toFixed(0)}%</span><span>Quadros atrasados: {estado?.perdidos ?? 0}</span><span className="direita">Versão {versao}</span></footer>
+      <footer className="m"><span>{Math.round(estado?.fps ?? 0)} quadros/s</span><span>Processador {(estado?.cpu ?? 0).toFixed(0)}%</span><span>Quadros atrasados: {estado?.perdidos ?? 0}</span><span className="direita">Versão {versao}{nova.fase === 'atual' ? ', atualizada' : ''}</span></footer>
     </div>
   );
 }
