@@ -51,3 +51,8 @@ nav{display:flex;gap:4px}nav button{border:0;background:none;color:#b4b9c3}nav b
 .discreto{border:0;background:none;color:#a2a8b3;font-size:13px;height:32px}
 input:not([type=range]){height:42px;min-width:0;width:100%;padding:0 12px;border-radius:12px;border:1px solid rgba(255,255,255,.22);background:rgba(0,0,0,.35);color:#fff;font:inherit}
 .ajuste{display:grid;grid-template-columns:1fr 84px auto;gap:8px;align-items:end}.ajuste label{display:grid;gap:4px;font-size:13px}.ajuste button{padding:0 12px}
+[hidden]{display:none!important}
+.pagina{flex:1;min-height:0;display:flex;flex-direction:column;gap:12px}
+.barraPagina{height:auto;flex:none;flex-direction:row;align-items:center;padding:8px 8px 8px 16px}.barraPagina span{flex:1}
+.lugar{flex:1;min-height:0;border-radius:14px;display:grid;place-items:center;color:#d5d8de;font-size:17px;box-shadow:0 0 0 1px rgba(255,255,255,.14)}
+.controle::-webkit-scrollbar{width:10px}.controle::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);border-radius:9px;border:3px solid transparent;background-clip:content-box}

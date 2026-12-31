@@ -6,13 +6,14 @@ import './estilo.css';
 type Aparelho = { id: string; nome: string };
 type Config = { camera: string; som: string; volume: number; mudo: boolean; recorte: number; camIp: string; camPorta: number; posicoes: string[] };
 type Ptz = { fase: string; foco: string; brilho: number; contraluz: boolean; ia: boolean | null };
-type Aviso = { ev: string; msg?: string; cameras?: Aparelho[]; sons?: Aparelho[]; pico?: number; entrada?: number; fps?: number; cpu?: number; perdidos?: number; camL?: number; camA?: number; fase?: string; versao?: string; pct?: number };
+type Aviso = { ev: string; msg?: string; cameras?: Aparelho[]; sons?: Aparelho[]; pico?: number; entrada?: number; fps?: number; cpu?: number; perdidos?: number; camL?: number; camA?: number; fase?: string; versao?: string; pct?: number; gravando?: boolean; total?: number };
 type Quadro = { tela: number; l: number; a: number; px: Uint8Array<ArrayBuffer> };
 declare global {
   interface Window {
     oc: {
       inicio(): Promise<{ config: Config; motor: Aviso; aparelhos: Aviso | null; versao: string; atualizacao: Aviso; ptz: Ptz }>;
       muda(chave: keyof Config, valor: string | number | boolean | string[]): void;
+      pagina(acao: string, area?: { x: number; y: number; width: number; height: number } | null): void;
       ptz(acao: string, ...a: (number | boolean)[]): void;
       listar(): void; religar(): void; atualizar(): void; registro(): void;
       aoAvisar(f: (m: Aviso) => void): () => void;
@@ -96,7 +97,26 @@ function Posicoes({ ptz, cfg, muda }: { ptz: Ptz; cfg: Config; muda: <K extends 
   </div>;
 }
 
+function PaginaCamera({ estado, salvos, limpa }: { estado: Aviso; salvos: number | null; limpa: () => void }) {
+  const lugar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const manda = () => { const r = lugar.current?.getBoundingClientRect(); if (r) window.oc.pagina('area', { x: r.x, y: r.y, width: r.width, height: r.height }); };
+    const o = new ResizeObserver(manda);
+    o.observe(lugar.current!); window.addEventListener('resize', manda); manda();
+    return () => { o.disconnect(); window.removeEventListener('resize', manda); window.oc.pagina('area', null); };
+  }, []);
+  const aberta = estado.fase === 'aberta';
+  return <div className="pagina">
+    <div className="g barraPagina"><span>{estado.gravando ? 'Gravando os comandos. Ligue e desligue a IA, clique em um rosto e depois em outro.' : salvos !== null ? `Arquivo comandos-da-camera.txt salvo em Downloads, com ${salvos} registros.` : 'Página da própria câmera. Entre uma vez e ligue o Enquadramento Automático aqui.'}</span>
+      {!estado.gravando && <button onClick={() => { limpa(); window.oc.pagina('recarrega'); }}>Recarregar</button>}
+      <button className={estado.gravando ? 'mudo' : ''} disabled={!aberta} onClick={() => { limpa(); window.oc.pagina(estado.gravando ? 'para' : 'grava'); }}>{estado.gravando ? 'Parar e salvar' : 'Gravar comandos'}</button></div>
+    <div ref={lugar} className="lugar">{estado.fase === 'erro' ? 'A página da câmera não abriu. Confira o cabo de rede e o endereço na aba Câmera.' : aberta ? '' : 'Abrindo a página da câmera…'}</div>
+  </div>;
+}
+
 function App() {
+  const [pag, setPag] = useState<Aviso>({ ev: 'pagina', fase: 'fechada' });
+  const [salvos, setSalvos] = useState<number | null>(null);
   const [aba, setAba] = useState('Estúdio');
   const [ptz, setPtz] = useState<Ptz>({ fase: 'procurando', foco: 'auto', brilho: 0, contraluz: false, ia: null });
   const [cfg, setCfg] = useState<Config | null>(null);
@@ -117,6 +137,8 @@ function App() {
       else if (m.ev === 'estado') setEstado(m);
       else if (m.ev === 'erro') setErro(m.msg ?? '');
       else if (m.ev === 'atualizacao') setNova(m);
+      else if (m.ev === 'pagina') setPag(m);
+      else if (m.ev === 'comandosSalvos') setSalvos(m.total ?? 0);
       else if (m.ev === 'camera') setPtz(m as unknown as Ptz);
       else if (m.ev === 'cameraRecusou') setErro('A câmera não aceitou esse ajuste agora. Se for o brilho, deixe a exposição dela em Automático.');
       else if (m.ev !== 'nivel') { setMotor(m); if (m.ev === 'pronto') setErro(''); }
@@ -160,7 +182,7 @@ function App() {
 
   return (
     <div className="app">
-      <header><h1>OC Stream</h1><nav>{['Estúdio', 'Câmera'].map((n) => <button key={n} aria-current={aba === n ? 'page' : undefined} onClick={() => setAba(n)}>{n}</button>)}</nav>
+      <header><h1>OC Stream</h1><nav>{['Estúdio', 'Câmera', 'IA da câmera'].map((n) => <button key={n} aria-current={aba === n ? 'page' : undefined} onClick={() => setAba(n)}>{n}</button>)}</nav>
         <span className="direita linha"><span className={`ponto ${pronto ? 'ok' : motor.ev === 'parado' ? 'ruim' : ''}`} />{pronto ? 'Motor ligado' : motor.ev === 'parado' ? 'Motor parado' : 'Ligando o motor…'}</span>
       </header>
 
@@ -172,7 +194,8 @@ function App() {
         <span>{nova.fase === 'nova' ? `Versão ${nova.versao} disponível. O programa fecha e abre sozinho.` : nova.fase === 'baixando' ? `Baixando a versão ${nova.versao}: ${nova.pct}%` : nova.fase === 'instalando' ? 'Instalando. O OC Stream já volta.' : 'O download parou. Confira a internet e tente de novo.'}</span>
         {(nova.fase === 'nova' || nova.fase === 'falhou') && <button className="forte" onClick={() => window.oc.atualizar()}>{nova.fase === 'nova' ? 'Atualizar agora' : 'Tentar de novo'}</button>}</div>}
 
-      <main className={aba === 'Câmera' ? 'camera' : 'estudio'}>
+      {aba === 'IA da câmera' && <PaginaCamera estado={pag} salvos={salvos} limpa={() => setSalvos(null)} />}
+      <main hidden={aba === 'IA da câmera'} className={aba === 'Câmera' ? 'camera' : 'estudio'}>
       <section className="telas">
         <figure><figcaption><b>Horizontal</b><span className="m">YouTube, 1920 × 1080</span></figcaption>
           <div className="moldura h"><canvas ref={telas[0]} role="img" aria-label="Imagem horizontal" />

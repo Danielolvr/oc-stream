@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('oc', {
   listar: () => ipcRenderer.send('listar'),
   religar: () => ipcRenderer.send('religar'),
   ptz: (acao, ...a) => ipcRenderer.send('ptz', acao, ...a),
+  pagina: (acao, area) => ipcRenderer.send('pagina', acao, area),
   atualizar: () => ipcRenderer.send('atualizar'),
   registro: () => ipcRenderer.send('registro'),
   aoAvisar: (f) => { const h = (_e, m) => f(m); ipcRenderer.on('aviso', h); return () => ipcRenderer.off('aviso', h); },

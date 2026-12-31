@@ -7,6 +7,7 @@ const net = require('node:net');
 const path = require('node:path');
 const readline = require('node:readline');
 const { Camera } = require('./camera.js');
+const { Pagina } = require('./pagina.js');
 
 const PADRAO = { camera: '', som: '', volume: 1, mudo: false, recorte: 0.5, camIp: '192.168.1.118', camPorta: 52381, posicoes: ['Púlpito', 'Palco todo', 'Louvor', 'Close', 'Posição 5', 'Posição 6'] };
 const DO_MOTOR = ['camera', 'som', 'volume', 'mudo', 'recorte'];
@@ -132,6 +133,30 @@ ipcMain.on('ptz', (_e, acao, ...a) => {
   else if (acao === 'ia') ptz.ia(a[0] === true);
 });
 
+// ---------- página da câmera ----------
+let pagina;
+const enderecoPagina = () => `http://${config.camIp}${TESTE && process.env.OC_TESTE_PAGINA ? ':' + process.env.OC_TESTE_PAGINA : ''}`;
+ipcMain.on('pagina', (_e, acao, area) => {
+  if (!pagina || !net.isIPv4(config.camIp)) return;
+  if (acao === 'area') {
+    const n = area && ['x', 'y', 'width', 'height'].map((k) => Math.round(Number(area[k])));
+    pagina.mostra(n && n.every((v) => v >= 0 && v < 10000) ? { x: n[0], y: n[1], width: n[2], height: n[3] } : null, enderecoPagina());
+  } else if (acao === 'recarrega') pagina.recarrega();
+  else if (acao === 'grava') pagina.grava();
+  else if (acao === 'para') salvaComandos();
+});
+function salvaComandos() {
+  const l = pagina.para();
+  pagina.avisa(pagina.fase);
+  if (!l) return;
+  const arq = path.join(TESTE || app.getPath('downloads'), 'comandos-da-camera.txt');
+  try {
+    fs.writeFileSync(arq, `OC Stream ${app.getVersion()}, ${l.length} registros\r\n` + l.join('\r\n'));
+    avisa({ ev: 'comandosSalvos', total: l.length });
+    if (!TESTE) shell.showItemInFolder(arq);
+  } catch { avisa({ ev: 'erro', msg: 'Não consegui salvar o arquivo na pasta Downloads.' }); }
+}
+
 // ---------- atualização ----------
 let versaoNova = { ev: 'atualizacao', fase: 'procurando' };
 function fase(f, extra) { versaoNova = { ev: 'atualizacao', fase: f, ...extra }; avisa(versaoNova); }
@@ -215,7 +240,17 @@ const teste = {
     await janela.webContents.executeJavaScript("[...document.querySelectorAll('nav button')].find((b) => b.textContent === 'Câmera').click()");
     await espera(1500);
     await foto('tela-3.png');
-    fs.writeFileSync(path.join(TESTE, 'resultado.json'), JSON.stringify({ motor: estadoMotor, camera: ptz.estado, aparelhos, previaFps: fps, niveis: this.niveis.slice(-5), estado: this.estados.at(-1), erros: this.erros, quedas }, null, 2));
+    await janela.webContents.executeJavaScript("[...document.querySelectorAll('nav button')].find((b) => b.textContent === 'IA da câmera').click()");
+    await espera(3000);
+    await foto('tela-4.png');
+    const v = pagina.vista.webContents;
+    fs.writeFileSync(path.join(TESTE, 'pagina.png'), (await v.capturePage()).toPNG());
+    await pagina.grava();
+    await v.executeJavaScript("document.querySelector('#ia').click()", true);
+    await espera(1500);
+    salvaComandos();
+    const area = pagina.vista.getBounds();
+    fs.writeFileSync(path.join(TESTE, 'resultado.json'), JSON.stringify({ motor: estadoMotor, camera: ptz.estado, pagina: { fase: pagina.fase, area }, aparelhos, previaFps: fps, niveis: this.niveis.slice(-5), estado: this.estados.at(-1), erros: this.erros, quedas }, null, 2));
     app.quit();
   },
 };
@@ -237,6 +272,8 @@ else {
     janela.webContents.on('did-start-loading', () => { ocupado.fill(0); });
     janela.once('ready-to-show', () => { if (!TESTE) janela.maximize(); janela.show(); });
     janela.loadFile(path.join(__dirname, '../ui/dist/index.html'));
+    pagina = new Pagina(janela);
+    pagina.on('estado', avisa);
     ligaMotor();
     ligaAtualizacao();
     ptz.conecta(config.camIp, config.camPorta);

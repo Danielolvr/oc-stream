@@ -33,4 +33,13 @@ function criaCamera({ tcp = true, udp = true, ia = true } = {}) {
   };
 }
 module.exports = { criaCamera };
+// Página parecida com a da câmera: um botão que manda um comando com senha junto.
+function criaPagina(porta) {
+  return require('node:http').createServer((q, r) => {
+    if (q.method === 'POST') { q.resume(); r.setHeader('Content-Type', 'application/json'); r.end('{"ok":1,"token":"SEGREDO3"}'); return; }
+    r.setHeader('Content-Type', 'text/html');
+    r.end(`<body style="background:#223;color:#fff;font:20px sans-serif"><h1>Página de teste da câmera</h1><button id="ia" onclick="fetch('/api/ai?token=SEGREDO1',{method:'POST',body:JSON.stringify({cmd:'autoframing',enable:1,password:'SEGREDO2'})})">IA</button>`);
+  }).listen(porta, '127.0.0.1');
+}
+if (require.main === module && process.argv[3]) criaPagina(Number(process.argv[3]));
 if (require.main === module) criaCamera().abre(Number(process.argv[2]) || 52381).then(() => console.log('câmera de teste ligada'));

@@ -28,13 +28,22 @@ jobs:
       - name: Montar o motor
         if: steps.motor.outputs.cache-hit != 'true'
         run: ./ferramentas/monta-motor.ps1
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-${{ hashFiles('package-lock.json') }}
+          restore-keys: electron-
       - run: npm ci
       - run: npm run ui
       - run: npm run pacote
         env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
       - name: Instalar, abrir e conferir
         run: ./ferramentas/testa-instalado.ps1
+      # Monta um segundo instalador; roda no ramo de desenvolvimento para não atrasar a publicação.
       - name: Atualizar o programa instalado e conferir
+        if: github.ref != 'refs/heads/main'
         run: ./ferramentas/testa-atualizacao.ps1
       - uses: actions/upload-artifact@v4
         if: always()
