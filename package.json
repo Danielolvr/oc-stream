@@ -10,7 +10,7 @@
   "scripts": {
     "ui": "tsc --noEmit && vite build",
     "pacote": "electron-builder --win nsis --x64 --publish never",
-    "testes": "node --test --test-force-exit ferramentas/testa-camera.js ferramentas/testa-esconde.js ferramentas/testa-segue.js ferramentas/testa-ia.js"
+    "testes": "node --test --test-force-exit ferramentas/testa-camera.js"
   },
   "devDependencies": {
     "@fontsource-variable/geist": "^5.2.8",

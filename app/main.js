@@ -1,5 +1,5 @@
 // OC Stream: janela do programa. Abre o motor, repassa as imagens e guarda as escolhas.
-const { app, BrowserWindow, ipcMain, Menu, session, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, shell } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
@@ -8,10 +8,8 @@ const path = require('node:path');
 const readline = require('node:readline');
 const { Camera } = require('./camera.js');
 const { Pagina } = require('./pagina.js');
-const { Ia } = require('./ia.js');
-const { Segue } = require('./segue.js');
 
-const PADRAO = { camera: '', som: '', volume: 1, mudo: false, recorte: 0.5, camIp: '192.168.1.118', camPorta: 52381, posicoes: ['Púlpito', 'Palco todo', 'Louvor', 'Close', 'Posição 5', 'Posição 6'], camWs: '', nivel: 'calma', verticalSegue: true };
+const PADRAO = { camera: '', som: '', volume: 1, mudo: false, recorte: 0.5, camIp: '192.168.1.118', camPorta: 52381 };
 const DO_MOTOR = ['camera', 'som', 'volume', 'mudo', 'recorte'];
 const TESTE = process.env.OC_TESTE; // pasta onde o teste automático grava o resultado
 if (TESTE) app.setPath('userData', path.join(TESTE, 'dados'));
@@ -120,69 +118,12 @@ function desligaMotor() {
 // ---------- câmera ----------
 const ptz = new Camera();
 ptz.on('estado', (e) => avisa(e));
-ptz.on('recusou', () => avisa({ ev: 'cameraRecusou' }));
 ipcMain.on('ptz', (_e, acao, ...a) => {
   if (ptz.estado.fase !== 'ligada') return;
-  // Quem está no comando é a pessoa: o acompanhamento espera ela terminar.
-  if (['move', 'centro', 'vai'].includes(acao)) { pausa = Date.now() + (acao === 'move' ? 3000 : 6000); segue.zera(); }
   const n = Number(a[0]);
   if (acao === 'move') ptz.move(Number(a[0]) || 0, Number(a[1]) || 0, Number(a[2]) || 0, Number(a[3]) || 3);
-  else if (acao === 'foca') ptz.foca(n || 0);
-  else if (acao === 'focoAuto') ptz.focoAuto();
-  else if (acao === 'brilho') ptz.brilho(n);
-  else if (acao === 'contraluz') ptz.contraluz(a[0] === true);
-  else if (acao === 'centro') ptz.centro();
   else if (acao === 'vai' && n >= 1 && n <= 6) ptz.vai(n);
   else if (acao === 'guarda' && n >= 1 && n <= 6) ptz.guardaPosicao(n);
-  else if (acao === 'ia') ptz.ia(a[0] === true);
-});
-
-// ---------- acompanhamento ----------
-const ia = new Ia(() => session.fromPartition('persist:camera'));
-const segue = new Segue();
-let modo = 'manual', pausa = 0, vert = null;
-const modoAgora = (e) => (!e.ligada ? 'manual' : modo === 'oc' ? 'oc' : e.travas?.pan ? 'manual' : 'camera');
-const avisaIa = () => avisa({ ...ia.estado, modo: modoAgora(ia.estado) });
-ia.on('estado', (e) => {
-  if (!e.ligada && e.fase === 'ligada' && modo === 'oc' && !trocando) { modo = 'manual'; solta(); }
-  avisaIa();
-  if (e.fase === 'ligada' && !e.canal && !ia.candidatos.size) pagina?.espia(enderecoPagina());
-});
-ia.on('canal', (u) => { config.camWs = u.split('?')[0]; gravaConfig(); pagina?.descansa(); });
-ia.on('falhou', () => avisa({ ev: 'erro', msg: 'A câmera não aceitou o pedido da IA. Entre de novo na aba IA da câmera e tente outra vez.' }));
-ia.on('rostos', (r) => { avisa({ ev: 'rostos', rostos: r }); });
-function solta() { segue.zera(); ptz.para(); vert = null; manda({ cmd: 'recorte', x: config.recorte }); }
-let trocando = false;
-async function trocaModo(m) {
-  if (trocando || !['manual', 'oc', 'camera'].includes(m) || ia.estado.fase !== 'ligada') return;
-  trocando = true;
-  // No modo OC Stream a câmera só acha os rostos; quem gira é o programa.
-  const ok = await ia.configura(m === 'manual' ? { ligada: false } : { ligada: true, travas: { pan: m === 'oc', tilt: true, zoom: true } });
-  trocando = false;
-  if (!ok) return avisaIa();
-  modo = m; pausa = 0; solta(); avisaIa();
-}
-setInterval(() => {
-  const ativo = modoAgora(ia.estado) !== 'manual' && ia.estado.fase === 'ligada';
-  if (!ativo) return;
-  const agora = Date.now(), alvo = agora - ia.quando < 1000 ? ia.rostos.find((r) => r.alvo) : null;
-  const cx = alvo ? alvo.x + alvo.l / 2 : null;
-  if (modo === 'oc' && agora > pausa) {
-    const f = segue.passo(cx, agora, config.nivel);
-    if (f) ptz.move(f, 0, 0, 3); else if (ptz.movendo) ptz.para();
-  }
-  if (config.verticalSegue && cx !== null) {
-    // O recorte do Instagram desliza com a pessoa, com folga e sem tranco.
-    const quer = Math.min(1, Math.max(0, (cx - 0.1582) / 0.6836));
-    vert ??= { x: config.recorte, vai: false };
-    const d = quer - vert.x;
-    if (Math.abs(d) > 0.07) vert.vai = true; else if (Math.abs(d) < 0.01) vert.vai = false;
-    if (vert.vai) { vert.x += d * 0.09; manda({ cmd: 'recorte', x: vert.x }); }
-  }
-}, 40);
-ipcMain.on('ia', (_e, acao, a, b) => {
-  if (acao === 'modo') trocaModo(a);
-  else if (acao === 'escolhe' && a >= 0 && a <= 1 && b >= 0 && b <= 1) { segue.zera(); ia.escolhe(a, b); }
 });
 
 // ---------- página da câmera ----------
@@ -194,21 +135,7 @@ ipcMain.on('pagina', (_e, acao, area) => {
     const n = area && ['x', 'y', 'width', 'height'].map((k) => Math.round(Number(area[k])));
     pagina.mostra(n && n.every((v) => v >= 0 && v < 10000) ? { x: n[0], y: n[1], width: n[2], height: n[3] } : null, enderecoPagina());
   } else if (acao === 'recarrega') pagina.recarrega();
-  else if (acao === 'grava') pagina.grava();
-  else if (acao === 'para') salvaComandos();
 });
-function salvaComandos() {
-  const l = pagina.para();
-  pagina.avisa(pagina.fase);
-  if (!l) return;
-  const arq = path.join(TESTE || app.getPath('downloads'), 'comandos-da-camera.txt');
-  try {
-    fs.writeFileSync(arq, `OC Stream ${app.getVersion()}, ${l.length} registros\r\n` + l.join('\r\n'));
-    avisa({ ev: 'comandosSalvos', total: l.length });
-    if (!TESTE) shell.showItemInFolder(arq);
-  } catch { avisa({ ev: 'erro', msg: 'Não consegui salvar o arquivo na pasta Downloads.' }); }
-}
-
 // ---------- atualização ----------
 let versaoNova = { ev: 'atualizacao', fase: 'procurando' };
 function fase(f, extra) { versaoNova = { ev: 'atualizacao', fase: f, ...extra }; avisa(versaoNova); }
@@ -242,7 +169,7 @@ function atualiza() {
 ipcMain.on('atualizar', atualiza);
 
 // ---------- pedidos da tela ----------
-ipcMain.handle('inicio', () => ({ config, motor: estadoMotor, aparelhos, versao: app.getVersion(), atualizacao: versaoNova, ptz: ptz.estado, ia: { ...ia.estado, modo: modoAgora(ia.estado) } }));
+ipcMain.handle('inicio', () => ({ config, motor: estadoMotor, aparelhos, versao: app.getVersion(), atualizacao: versaoNova, ptz: ptz.estado }));
 ipcMain.on('viu', (_e, t) => {
   if (t !== 0 && t !== 1) return;
   ocupado[t] = 0;
@@ -254,17 +181,8 @@ ipcMain.on('muda', (_e, chave, valor) => {
   if (!(chave in PADRAO) || typeof valor !== typeof PADRAO[chave]) return;
   if (chave === 'camIp' && valor !== '' && !net.isIPv4(valor)) return;
   if (chave === 'camPorta' && !(Number.isInteger(valor) && valor > 0 && valor < 65536)) return;
-  if (chave === 'posicoes') {
-    if (!Array.isArray(valor) || valor.length !== 6) return;
-    valor = valor.map((v, i) => String(v).trim().slice(0, 24) || `Posição ${i + 1}`);
-  }
-  if (chave === 'nivel' && !['calma', 'normal', 'rapida'].includes(valor)) return;
-  if (chave === 'camWs') return;
   config[chave] = valor;
   gravaConfig();
-  if (chave === 'recorte' && vert && config.verticalSegue) { config.verticalSegue = false; vert = null; avisa({ ev: 'config', config }); }
-  if (chave === 'verticalSegue' && !valor) { vert = null; manda({ cmd: 'recorte', x: config.recorte }); }
-  if (chave === 'camIp') { modo = 'manual'; config.camWs = ''; ia.conecta(net.isIPv4(valor) ? enderecoPagina() : '', ''); }
   if (chave === 'camIp' || chave === 'camPorta') ptz.conecta(config.camIp, config.camPorta);
   if (!DO_MOTOR.includes(chave)) return;
   const c = { camera: { id: valor }, som: { id: valor }, volume: { v: valor }, mudo: { v: valor }, recorte: { x: valor } }[chave];
@@ -294,28 +212,13 @@ const teste = {
     config.recorte = 0.78; manda({ cmd: 'recorte', x: 0.78 }); janela.webContents.reload();
     await espera(4000);
     await foto('tela-2.png');
-    await janela.webContents.executeJavaScript("[...document.querySelectorAll('nav button')].find((b) => b.textContent === 'Câmera').click()");
-    await espera(1500);
-    await foto('tela-3.png');
+    await janela.webContents.executeJavaScript("document.querySelectorAll('.num')[1].click()");
+    await espera(300);
     await janela.webContents.executeJavaScript("[...document.querySelectorAll('nav button')].find((b) => b.textContent === 'IA da câmera').click()");
     await espera(3000);
-    await foto('tela-4.png');
-    await espera(1500);
-    const v = pagina.vista.webContents;
-    fs.writeFileSync(path.join(TESTE, 'pagina.png'), (await v.capturePage()).toPNG());
-    await pagina.grava();
-    await v.executeJavaScript("document.querySelector('#ia').click()", true);
-    await espera(1500);
-    salvaComandos();
-    const area = pagina.vista.getBounds();
-    await janela.webContents.executeJavaScript("[...document.querySelectorAll('nav button')].find((b) => b.textContent === 'Câmera').click()");
-    await trocaModo('oc');
-    await espera(1500);
-    await janela.webContents.executeJavaScript("document.querySelector('.rosto').click()");
-    await espera(2500);
-    await foto('tela-5.png');
-    const fakeIa = await ia.pede('/api/autoframing-config');
-    fs.writeFileSync(path.join(TESTE, 'resultado.json'), JSON.stringify({ motor: estadoMotor, camera: ptz.estado, ia: { ...ia.estado, modo, rostos: ia.rostos.length, camera: fakeIa }, pagina: { fase: pagina.fase, area }, aparelhos, previaFps: fps, niveis: this.niveis.slice(-5), estado: this.estados.at(-1), erros: this.erros, quedas }, null, 2));
+    const area = pagina.vista.getBounds(), fase = pagina.fase;
+    fs.writeFileSync(path.join(TESTE, 'pagina.png'), (await pagina.vista.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(TESTE, 'resultado.json'), JSON.stringify({ motor: estadoMotor, camera: ptz.estado, pagina: { fase, area }, aparelhos, previaFps: fps, niveis: this.niveis.slice(-5), estado: this.estados.at(-1), erros: this.erros, quedas }, null, 2));
     app.quit();
   },
 };
@@ -339,8 +242,6 @@ else {
     janela.loadFile(path.join(__dirname, '../ui/dist/index.html'));
     pagina = new Pagina(janela);
     pagina.on('estado', avisa);
-    pagina.on('ws', (u) => ia.achouWs(u));
-    if (net.isIPv4(config.camIp)) ia.conecta(enderecoPagina(), config.camWs);
     ligaMotor();
     ligaAtualizacao();
     ptz.conecta(config.camIp, config.camPorta);
@@ -353,10 +254,7 @@ else {
     saindo = true;
     gravaJa();
     ptz.para();
-    // Devolve a câmera destravada, para a página dela funcionar sem o programa.
-    const devolve = modo === 'oc' ? Promise.race([ia.configura({ ligada: false, travas: { pan: false, tilt: true, zoom: true } }), new Promise((r) => setTimeout(r, 2000))]) : null;
-    modo = 'manual';
     setTimeout(() => ptz.desconecta(), 200);
-    Promise.all([desligaMotor(), devolve]).then(() => { servidor?.close(); app.exit(0); });
+    desligaMotor().then(() => { servidor?.close(); app.exit(0); });
   });
 }

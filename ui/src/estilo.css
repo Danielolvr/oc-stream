@@ -16,8 +16,8 @@ figcaption{height:22px;display:flex;justify-content:space-between;align-items:ce
 .moldura.h{width:calc(var(--a) * 16 / 9)}.moldura.v{width:calc(var(--a) * 9 / 16)}
 canvas{width:100%;height:100%;display:block}.v canvas{cursor:grab;touch-action:none}.v canvas:active{cursor:grabbing}
 .moldura p{position:absolute;inset:0;margin:auto;height:fit-content;max-width:440px;text-align:center;font-size:17px;color:#d5d8de}
-.paineis{flex:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.g{height:218px;padding:16px;display:flex;flex-direction:column;gap:12px;background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.07);border-radius:16px}
+.paineis{flex:none;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.15fr);gap:12px}
+.g{height:240px;padding:16px;display:flex;flex-direction:column;gap:12px;background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.07);border-radius:16px}
 .fim{margin-top:auto}
 button,select{height:42px;padding:0 16px;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.07);color:inherit;font:inherit;font-weight:500;cursor:pointer;white-space:nowrap}
 select{width:100%;text-overflow:ellipsis}option{background:#1c1e24}
@@ -33,37 +33,29 @@ input[type=range]{width:100%;height:24px;margin:0;accent-color:#f3f4f6}
 .novidade{flex:none;display:flex;align-items:center;gap:12px;min-height:56px;padding:6px 7px 6px 16px;border-radius:14px;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.2)}.novidade span{flex:1}
 
 main{flex:1;min-height:0;display:flex;flex-direction:column;gap:12px}
-main.camera{display:grid;grid-template-columns:minmax(0,1fr) 380px;grid-template-rows:minmax(0,1fr) auto}
-main.camera .controle{grid-column:2;grid-row:1/3;height:auto;overflow:auto;gap:14px}
-main.camera .posicoes{height:214px}
 nav{display:flex;gap:4px}nav button{border:0;background:none;color:#b4b9c3}nav button[aria-current]{color:#fff;background:rgba(255,255,255,.1)}
-.controle>*{flex:none}.estado{gap:8px;font-size:13px}
-.mover{display:grid;grid-template-columns:1fr 72px;gap:20px;justify-items:center}
+.mover{flex:1;min-height:0;display:grid;grid-template-columns:162px 50px minmax(0,1fr);gap:16px}
 .alavanca{position:relative;display:grid;place-items:center;touch-action:none;cursor:grab;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14)}
 .alavanca.ativa{cursor:grabbing;border-color:rgba(255,255,255,.4)}.alavanca.apagada{opacity:.4;cursor:default}
-.disco{width:236px;height:236px;border-radius:50%}
+.disco{width:162px;height:162px;border-radius:50%}
 .disco::before{content:'';position:absolute;inset:27%;border-radius:50%;border:1px dashed rgba(255,255,255,.2)}
-.bola{width:84px;height:84px;border-radius:50%;background:#f3f4f6;box-shadow:0 6px 18px rgba(0,0,0,.45);transition:transform .16s ease-out;pointer-events:none;z-index:1}
+.bola{width:62px;height:62px;border-radius:50%;background:#f3f4f6;box-shadow:0 6px 18px rgba(0,0,0,.45);transition:transform .16s ease-out;pointer-events:none;z-index:1}
 .ativa .bola{transition:none}
-.zoom{display:flex;flex-direction:column;align-items:center;gap:8px;height:236px}
-.reta{flex:1;width:64px;border-radius:32px}.reta .bola{width:52px;height:52px}
+.reta{width:50px;height:162px;border-radius:25px}.reta .bola{width:40px;height:40px}
 .sinal{position:absolute;font-size:22px;color:#b4b9c3;top:8px;pointer-events:none}.sinal+.sinal{top:auto;bottom:8px}
 .cresce{flex:1;white-space:nowrap}
 @media (prefers-reduced-motion:reduce){.bola{transition:none}}
-.bloco{display:flex;flex-direction:column;gap:10px;border-top:1px solid rgba(255,255,255,.08);padding-top:14px}
-.dois,.tres,.seis{display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}.tres,.seis{grid-template-columns:repeat(3,minmax(0,1fr))}
-.dois button,.tres button,.seis button{padding:0 6px;overflow:hidden;text-overflow:ellipsis}
 .marcado{border-color:#f3f4f6;background:rgba(255,255,255,.14)}
 .discreto{border:0;background:none;color:#a2a8b3;font-size:13px;height:32px}
 input:not([type=range]){height:42px;min-width:0;width:100%;padding:0 12px;border-radius:12px;border:1px solid rgba(255,255,255,.22);background:rgba(0,0,0,.35);color:#fff;font:inherit}
 .ajuste{display:grid;grid-template-columns:1fr 84px auto;gap:8px;align-items:end}.ajuste label{display:grid;gap:4px;font-size:13px}.ajuste button{padding:0 12px}
 [hidden]{display:none!important}
-.pagina{flex:1;min-height:0;display:flex;flex-direction:column;gap:12px}
-.barraPagina{height:auto;flex:none;flex-direction:row;align-items:center;padding:8px 8px 8px 16px}.barraPagina span{flex:1}
 .lugar{flex:1;min-height:0;border-radius:14px;display:grid;place-items:center;color:#d5d8de;font-size:17px;box-shadow:0 0 0 1px rgba(255,255,255,.14)}
-.controle::-webkit-scrollbar{width:10px}.controle::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);border-radius:9px;border:3px solid transparent;background-clip:content-box}
-.baixo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.rostos{position:absolute;inset:0}.livre{position:absolute;top:6%;bottom:6%;border:1px dashed rgba(255,255,255,.55);border-radius:10px;pointer-events:none}
-.rosto{position:absolute;padding:0;border-radius:10px;border:2px solid rgba(255,255,255,.85);background:none;height:auto}.rosto:hover{background:rgba(255,255,255,.14)}
-.rosto.alvo{border:3px solid #5fd694}
-.caixa{gap:10px;cursor:pointer;font-size:13px}.caixa input[type=checkbox]{width:18px;height:18px;padding:0;margin:0;accent-color:#f3f4f6;flex:none}
+.erroPagina{display:grid;gap:14px;justify-items:center}
+.numeros{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:8px;height:162px}
+.num{position:relative;overflow:hidden;height:auto;padding:0;font-size:24px;font-weight:600;touch-action:manipulation}
+.num:not(:disabled):active{border-color:#fff}
+.num.segurando::after{content:'';position:absolute;inset:0;background:rgba(255,255,255,.28);transform-origin:left;animation:enche .9s linear}
+.num.gravou{background:#1f7a47;border-color:#43c47a;font-size:15px}
+@keyframes enche{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+label.cresce{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#a2a8b3}

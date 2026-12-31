@@ -70,7 +70,7 @@ class CanalUdp extends Canal {
 class Camera extends EventEmitter {
   constructor() {
     super();
-    this.estado = { ev: 'camera', fase: 'desligada', foco: 'auto', brilho: 0, contraluz: false, ia: null };
+    this.estado = { ev: 'camera', fase: 'desligada' };
     this.fila = Promise.resolve(); this.vez = 0; this.movendo = false; this.anda = PARADO; this.zoom = 0;
   }
   avisa(o) { Object.assign(this.estado, o); this.emit('estado', { ...this.estado }); }
@@ -101,7 +101,7 @@ class Camera extends EventEmitter {
     this.avisa({ fase: 'semResposta' });
     this.volta = setTimeout(() => this.tenta(ip, porta, vez), 5000);
   }
-  async entrou(c, ip, porta, vez) {
+  entrou(c, ip, porta, vez) {
     const perdeu = () => {
       if (vez !== this.vez || this.canal !== c) return;
       clearInterval(this.pulso); clearTimeout(this.guarda);
@@ -110,12 +110,6 @@ class Camera extends EventEmitter {
       this.volta = setTimeout(() => this.tenta(ip, porta, vez), 1500);
     };
     c.on('caiu', perdeu);
-    c.on('resposta', (r) => {
-      // 90 6x 41: a câmera entendeu, mas não aceita agora (ex.: exposição manual)
-      if ((r[1] & 0xf0) === 0x60 && r.length === 4 && !this.perguntando) this.emit('recusou', r[2]);
-    });
-    await this.le();
-    if (vez !== this.vez || this.canal !== c) return;
     this.avisa({ fase: 'ligada' });
     let falhas = 0;
     this.pulso = setInterval(async () => {
@@ -124,32 +118,17 @@ class Camera extends EventEmitter {
       if (falhas >= 2) perdeu();
     }, 4000);
   }
-  async le() {
-    const foco = await this.pergunta(hx('81 09 04 38 FF'));
-    const brilho = await this.pergunta(hx('81 09 04 4E FF'));
-    const luz = await this.pergunta(hx('81 09 04 33 FF'));
-    // O comando da IA muda de marca para marca: só mostra o botão se ela responder.
-    const ia = await this.pergunta(hx('81 09 7E 11 54 FF'));
-    this.avisa({
-      foco: foco?.[2] === 3 ? 'manual' : 'auto',
-      brilho: brilho?.length >= 7 ? lim((brilho[4] << 4) + brilho[5] - 7, -7, 7) : 0,
-      contraluz: luz?.[2] === 2,
-      ia: ia && ia.length === 4 && (ia[2] === 2 || ia[2] === 3) ? ia[2] === 2 : null,
-    });
-  }
-
   // Uma pergunta por vez: a resposta (90 50 ...) não diz a qual pertence.
   pergunta(b) {
     const p = this.fila.then(() => new Promise((ok) => {
       const c = this.canal;
       if (!c) return ok(null);
-      const fim = (r) => { clearTimeout(t); c.off('resposta', ouve); this.perguntando = false; ok(r); };
+      const fim = (r) => { clearTimeout(t); c.off('resposta', ouve); ok(r); };
       const ouve = (r) => {
         if (r[1] === 0x50 && r.length > 3) fim(Buffer.from(r));
         else if ((r[1] & 0xf0) === 0x60) fim(null);
       };
       const t = setTimeout(() => fim(null), ESPERA);
-      this.perguntando = true;
       c.on('resposta', ouve);
       c.envia(b);
     }));
@@ -186,24 +165,8 @@ class Camera extends EventEmitter {
     this.manda(0x01, 0x06, 0x01, ...PARADO);
     this.manda(0x01, 0x04, 0x07, 0);
   }
-  foca(d) {
-    clearTimeout(this.focando);
-    if (this.estado.foco !== 'manual') { this.manda(0x01, 0x04, 0x38, 3); this.avisa({ foco: 'manual' }); }
-    if (d) { this.manda(0x01, 0x04, 0x08, d > 0 ? 0x22 : 0x32); this.focando = setTimeout(() => this.manda(0x01, 0x04, 0x08, 0), 700); }
-    else this.manda(0x01, 0x04, 0x08, 0);
-  }
-  focoAuto() { this.manda(0x01, 0x04, 0x38, 2); this.avisa({ foco: 'auto' }); }
-  brilho(n) {
-    const v = lim(n, -7, 7);
-    this.manda(0x01, 0x04, 0x3e, v ? 2 : 3);
-    this.manda(0x01, 0x04, 0x4e, 0, 0, (v + 7) >> 4, (v + 7) & 15);
-    this.avisa({ brilho: v });
-  }
-  contraluz(on) { this.manda(0x01, 0x04, 0x33, on ? 2 : 3); this.avisa({ contraluz: !!on }); }
-  centro() { this.para(); this.manda(0x01, 0x06, 0x04); }
   vai(n) { this.para(); this.manda(0x01, 0x04, 0x3f, 2, lim(n, 0, 254)); }
   guardaPosicao(n) { this.manda(0x01, 0x04, 0x3f, 1, lim(n, 0, 254)); }
-  ia(on) { if (this.estado.ia === null) return; this.manda(0x0a, 0x11, 0x54, on ? 2 : 3); this.avisa({ ia: !!on }); }
 }
 
 module.exports = { Camera };

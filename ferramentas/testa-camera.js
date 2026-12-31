@@ -27,11 +27,8 @@ for (const [nome, op] of [['TCP', { udp: false }], ['UDP', { tcp: false }]]) {
     cam.move(0, 0, 1, 3); await dorme(50); cam.move(0, 0, -0.2, 3); await dorme(50); cam.para(); await dorme(50);
     assert.deepEqual(r, ['8101040723ff', '8101040730ff', '8101060101010303ff', '8101040700ff']);
     r.length = 0;
-    cam.brilho(3); cam.contraluz(true); cam.vai(2); cam.guardaPosicao(4); cam.centro(); cam.foca(1); await dorme(80);
-    assert.deepEqual(r, ['8101043e02ff', '8101044e0000000aff', '8101043302ff', '8101043f0202ff', '8101043f0104ff', '81010604ff', '8101043803ff', '8101040822ff']);
-    assert.equal(cam.estado.ia, false);
-    cam.ia(true); await dorme(50);
-    assert.equal(falsa.e.ia, 2);
+    cam.vai(2); cam.guardaPosicao(4); await dorme(80);
+    assert.deepEqual(r, ['8101043f0202ff', '8101043f0104ff']);
     fim();
   });
 }
@@ -40,14 +37,6 @@ test('para sozinha se a tela parar de pedir', async () => {
   cam.move(1, -1, 0, 2); await dorme(1000);
   assert.deepEqual(falsa.e.recebidos, ['8101060105040201ff', '8101060101010303ff', '8101040700ff']);
   fim();
-});
-test('lê o que já está ajustado e esconde a IA sem resposta', async () => {
-  const falsa = criaCamera({ ia: false }), cam = new Camera();
-  Object.assign(falsa.e, { foco: 3, brilho: 9, luz: 2 });
-  await falsa.abre(porta); cam.conecta('127.0.0.1', porta++);
-  await ate(() => cam.estado.fase === 'ligada');
-  assert.deepEqual([cam.estado.foco, cam.estado.brilho, cam.estado.contraluz, cam.estado.ia], ['manual', 2, true, null]);
-  cam.desconecta(); falsa.fecha();
 });
 test('volta depois que a câmera cai', async () => {
   const { falsa, cam, fim } = await monta({ udp: false });

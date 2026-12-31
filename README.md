@@ -8,9 +8,9 @@ Em **Releases**, baixe `OC-Stream-Instalador-….exe` e abra. O Windows avisa qu
 
 ## Versão 0.4
 
-Pronto: câmera (uma captura, dois enquadramentos), som com medidor, volume e mudo, ajuste manual do vertical, escolhas salvas, atualização pelo próprio programa, controle da câmera por VISCA (direção, zoom, foco, brilho, contraluz e posições), página da câmera dentro do programa, acompanhamento do pregador pelos rostos que a câmera detecta.
+Pronto: câmera (uma captura, dois enquadramentos), som com medidor, volume e mudo, ajuste manual do vertical, escolhas salvas, atualização pelo próprio programa, controle da câmera por VISCA (direção, zoom e posições 1 a 6), página da câmera dentro do programa.
 
-Pendente: entrada NDI, transmissão, gravação, cenas, GC, Holyrics, controle pelo celular, Drive e cortes.
+Pendente: entrada NDI, transmissão, gravação, cenas, GC, Holyrics, seguir o pregador, controle pelo celular, Drive e cortes.
 
 ## Como é feito
 

@@ -21,9 +21,5 @@ if ($r.erros.Count) { throw "Erros: $($r.erros -join '; ')" }
 if ($r.motor.ev -ne 'pronto' -or $r.estado.camL -ne 1920) { throw 'O motor nao recebeu a imagem.' }
 if ($r.camera.fase -ne 'ligada') { throw 'O controle da camera nao conectou.' }
 if ($r.pagina.fase -ne 'aberta' -or $r.pagina.area.width -lt 400) { throw 'A pagina da camera nao abriu.' }
-$c = Get-Content "$res\comandos-da-camera.txt" -Raw
-if ($c -notmatch 'autoframing') { throw 'O gravador nao pegou o comando.' }
-if ($c -match 'SEGREDO') { throw 'O gravador deixou passar uma senha.' }
-if ($r.ia.modo -ne 'oc' -or $r.ia.rostos -ne 2 -or -not $r.ia.camera.single_person.pan_lock) { throw 'O acompanhamento nao ligou.' }
 if ($r.previaFps[0] -lt 5 -or $r.previaFps[1] -lt 5) { throw 'A previa nao andou.' }
 if (($r.niveis | Measure-Object -Maximum).Maximum -lt -50) { throw 'O som nao chegou.' }
