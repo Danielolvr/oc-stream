@@ -1,7 +1,7 @@
 {
   "name": "oc-stream",
   "productName": "OC Stream",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Estúdio de transmissão horizontal e vertical da OChurch",
   "author": "OChurch",
   "license": "GPL-2.0-or-later",

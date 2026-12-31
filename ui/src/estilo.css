@@ -38,12 +38,18 @@ main.camera .controle{grid-column:2;grid-row:1/3;height:auto;overflow:auto;gap:1
 main.camera .posicoes{height:214px}
 nav{display:flex;gap:4px}nav button{border:0;background:none;color:#b4b9c3}nav button[aria-current]{color:#fff;background:rgba(255,255,255,.1)}
 .controle>*{flex:none}.estado{gap:8px;font-size:13px}
-.mover{display:grid;grid-template-columns:220px 1fr;gap:18px}
-.disco{width:220px;height:220px;border-radius:50%;padding:10px;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12)}
-.disco button{height:auto;padding:0;border-radius:18px;display:grid;place-items:center;touch-action:none}
-.seta{border:0;background:none}.seta:active,.zoom button:active,.tres button:active{background:#f3f4f6;color:#101216}
-.disco .centro{font-size:13px;font-weight:600}
-.zoom{display:grid;gap:12px}.zoom button{height:auto;touch-action:none}
+.mover{display:grid;grid-template-columns:1fr 72px;gap:20px;justify-items:center}
+.alavanca{position:relative;display:grid;place-items:center;touch-action:none;cursor:grab;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14)}
+.alavanca.ativa{cursor:grabbing;border-color:rgba(255,255,255,.4)}.alavanca.apagada{opacity:.4;cursor:default}
+.disco{width:236px;height:236px;border-radius:50%}
+.disco::before{content:'';position:absolute;inset:27%;border-radius:50%;border:1px dashed rgba(255,255,255,.2)}
+.bola{width:84px;height:84px;border-radius:50%;background:#f3f4f6;box-shadow:0 6px 18px rgba(0,0,0,.45);transition:transform .16s ease-out;pointer-events:none;z-index:1}
+.ativa .bola{transition:none}
+.zoom{display:flex;flex-direction:column;align-items:center;gap:8px;height:236px}
+.reta{flex:1;width:64px;border-radius:32px}.reta .bola{width:52px;height:52px}
+.sinal{position:absolute;font-size:22px;color:#b4b9c3;top:8px;pointer-events:none}.sinal+.sinal{top:auto;bottom:8px}
+.cresce{flex:1;white-space:nowrap}
+@media (prefers-reduced-motion:reduce){.bola{transition:none}}
 .bloco{display:flex;flex-direction:column;gap:10px;border-top:1px solid rgba(255,255,255,.08);padding-top:14px}
 .dois,.tres,.seis{display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}.tres,.seis{grid-template-columns:repeat(3,minmax(0,1fr))}
 .dois button,.tres button,.seis button{padding:0 6px;overflow:hidden;text-overflow:ellipsis}

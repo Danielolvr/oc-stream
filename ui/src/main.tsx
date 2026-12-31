@@ -46,7 +46,48 @@ function Medidor({ mudo }: { mudo: boolean }) {
   );
 }
 
-const SETAS: ([number, number, string] | null)[] = [[-1, -1, 'cima e esquerda'], [0, -1, 'cima'], [1, -1, 'cima e direita'], [-1, 0, 'esquerda'], null, [1, 0, 'direita'], [-1, 1, 'baixo e esquerda'], [0, 1, 'baixo'], [1, 1, 'baixo e direita']];
+// Bolinha que se arrasta e volta ao centro. Repete o pedido enquanto está fora do
+// centro, para a câmera saber que a tela segue viva.
+function Alavanca({ so, nome, mexe, solta, desligado }: { so?: 'y'; nome: string; mexe: (x: number, y: number) => void; solta: () => void; desligado: boolean }) {
+  const base = useRef<HTMLDivElement>(null), bola = useRef<HTMLDivElement>(null);
+  const pos = useRef({ x: 0, y: 0 }), t = useRef(0), acao = useRef({ mexe, solta });
+  acao.current = { mexe, solta };
+  const desenha = () => {
+    const b = base.current, k = bola.current;
+    if (!b || !k) return;
+    k.style.transform = `translate(${pos.current.x * (b.clientWidth - k.offsetWidth) / 2}px, ${pos.current.y * (b.clientHeight - k.offsetHeight) / 2}px)`;
+  };
+  const poe = (x: number, y: number) => {
+    if (so) x = 0;
+    const d = Math.hypot(x, y);
+    if (d > 1) { x /= d; y /= d; }
+    pos.current = { x, y };
+    base.current?.classList.add('ativa');
+    desenha();
+    if (!t.current) { acao.current.mexe(x, y); t.current = window.setInterval(() => acao.current.mexe(pos.current.x, pos.current.y), 80); }
+  };
+  const fim = () => {
+    if (!t.current) return;
+    clearInterval(t.current); t.current = 0;
+    pos.current = { x: 0, y: 0 };
+    base.current?.classList.remove('ativa');
+    desenha();
+    acao.current.solta();
+  };
+  const ponto = (e: PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect(), k = bola.current!;
+    poe((e.clientX - r.x - r.width / 2) / ((r.width - k.offsetWidth) / 2 || 1), (e.clientY - r.y - r.height / 2) / ((r.height - k.offsetHeight) / 2));
+  };
+  useEffect(() => { window.addEventListener('blur', fim); return () => { window.removeEventListener('blur', fim); fim(); }; }, []);
+  useEffect(() => { if (desligado) fim(); }, [desligado]);
+  const teclas: Record<string, [number, number]> = { ArrowLeft: [-0.6, 0], ArrowRight: [0.6, 0], ArrowUp: [0, -0.6], ArrowDown: [0, 0.6] };
+  return <div ref={base} className={`alavanca ${so ? 'reta' : 'disco'} ${desligado ? 'apagada' : ''}`} role="button" aria-label={nome} aria-disabled={desligado} tabIndex={desligado ? -1 : 0}
+    onPointerDown={(e) => { if (desligado || e.button !== 0) return; e.currentTarget.setPointerCapture(e.pointerId); ponto(e); }}
+    onPointerMove={(e) => { if (t.current && e.currentTarget.hasPointerCapture(e.pointerId)) ponto(e); }}
+    onPointerUp={fim} onPointerCancel={fim} onLostPointerCapture={fim}
+    onKeyDown={(e) => { const k = teclas[e.key]; if (k && !desligado) { e.preventDefault(); poe(...k); } }} onKeyUp={fim} onBlur={fim}>
+    {so && <><span className="sinal">+</span><span className="sinal">−</span></>}<div ref={bola} className="bola" /></div>;
+}
 
 // Botão que age enquanto está apertado e repete o pedido, para a câmera saber que a tela segue viva.
 function Segura({ faz, solta, nome, classe, children, desligado }: { faz: () => void; solta: () => void; nome: string; classe?: string; children: ReactNode; desligado: boolean }) {
@@ -69,11 +110,9 @@ function Controle({ ptz, cfg, muda }: { ptz: Ptz; cfg: Config; muda: <K extends 
     <div className="linha entre"><h2>Controle da câmera</h2><span className="linha estado"><span className={`ponto ${ptz.fase === 'ligada' ? 'ok' : ptz.fase === 'semResposta' ? 'ruim' : ''}`} />{ptz.fase === 'ligada' ? 'Conectada' : ptz.fase === 'semResposta' ? 'Sem resposta' : ptz.fase === 'procurando' ? 'Procurando…' : 'Desligada'}</span></div>
     {(ajuste || ptz.fase === 'semResposta') && <form className="ajuste" onSubmit={(e) => { e.preventDefault(); if (!valido) return; if (ip === cfg.camIp) muda('camPorta', Number(porta)); else { if (Number(porta) !== cfg.camPorta) muda('camPorta', Number(porta)); muda('camIp', ip); } setAjuste(false); }}>
       <label>Endereço<input value={ip} onChange={(e) => setIp(e.target.value.trim())} /></label><label>Porta<input value={porta} onChange={(e) => setPorta(e.target.value.trim())} /></label><button disabled={!valido}>Conectar</button></form>}
-    <div className="mover"><div className="disco">{SETAS.map((s, i) => s
-      ? <Segura key={i} classe="seta" nome={`Mover para ${s[2]}`} desligado={off} faz={() => oc.ptz('move', s[0], s[1], 0, velRef.current)} solta={para}><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" style={{ transform: `rotate(${Math.atan2(s[0], -s[1])}rad)` }}><path d="M12 5v14M6 11l6-6 6 6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg></Segura>
-      : <button key={i} className="forte centro" disabled={off} onClick={() => oc.ptz('centro')}>Centro</button>)}</div>
-      <div className="zoom"><Segura nome="Aproximar" desligado={off} faz={() => oc.ptz('move', 0, 0, 1, velRef.current)} solta={para}>Zoom +</Segura><Segura nome="Afastar" desligado={off} faz={() => oc.ptz('move', 0, 0, -1, velRef.current)} solta={para}>Zoom −</Segura></div></div>
-    <label className="linha">Velocidade<input type="range" min={1} max={5} value={vel} onChange={(e) => setVel(Number(e.target.value))} /></label>
+    <div className="mover"><Alavanca nome="Mover a câmera, arraste ou use as setas" desligado={off} mexe={(x, y) => oc.ptz('move', x, y, 0, velRef.current)} solta={para} />
+      <div className="zoom"><span className="m">Zoom</span><Alavanca so="y" nome="Zoom, arraste para cima ou para baixo" desligado={off} mexe={(_x, y) => oc.ptz('move', 0, 0, -y, velRef.current)} solta={para} /></div></div>
+    <div className="linha"><label className="linha cresce">Velocidade máxima<input type="range" min={1} max={5} value={vel} onChange={(e) => setVel(Number(e.target.value))} /></label><button disabled={off} onClick={() => oc.ptz('centro')}>Centro</button></div>
     <div className="bloco"><div className="linha entre"><h2>Foco</h2><span className="m">{ptz.foco === 'auto' ? 'Automático' : 'Manual'}</span></div>
       <div className="tres"><Segura nome="Focar mais perto" desligado={off} faz={() => oc.ptz('foca', -1)} solta={() => oc.ptz('foca', 0)}>Perto</Segura><button className={ptz.foco === 'auto' ? 'marcado' : ''} disabled={off} onClick={() => oc.ptz('focoAuto')}>Automático</button><Segura nome="Focar mais longe" desligado={off} faz={() => oc.ptz('foca', 1)} solta={() => oc.ptz('foca', 0)}>Longe</Segura></div></div>
     <div className="bloco"><div className="linha entre"><h2>Brilho</h2><span className="m">{ptz.brilho > 0 ? `+${ptz.brilho}` : ptz.brilho}</span></div>

@@ -8,6 +8,7 @@ const net = require('node:net');
 const ESPERA = 700;
 const hx = (s) => Buffer.from(s.replace(/\s/g, ''), 'hex');
 const lim = (v, a, b) => Math.min(b, Math.max(a, Math.round(Number(v) || 0)));
+const PARADO = [1, 1, 3, 3];
 const PERGUNTA_ZOOM = hx('81 09 04 47 FF');
 
 class Canal extends EventEmitter {
@@ -70,7 +71,7 @@ class Camera extends EventEmitter {
   constructor() {
     super();
     this.estado = { ev: 'camera', fase: 'desligada', foco: 'auto', brilho: 0, contraluz: false, ia: null };
-    this.fila = Promise.resolve(); this.vez = 0; this.movendo = false;
+    this.fila = Promise.resolve(); this.vez = 0; this.movendo = false; this.anda = PARADO; this.zoom = 0;
   }
   avisa(o) { Object.assign(this.estado, o); this.emit('estado', { ...this.estado }); }
 
@@ -83,7 +84,7 @@ class Camera extends EventEmitter {
   desconecta() {
     this.vez++;
     clearTimeout(this.volta); clearInterval(this.pulso); clearTimeout(this.guarda);
-    this.canal?.fecha(); this.canal = null; this.movendo = false; this.fila = Promise.resolve();
+    this.canal?.fecha(); this.canal = null; this.movendo = false; this.anda = PARADO; this.zoom = 0; this.fila = Promise.resolve();
   }
   async tenta(ip, porta, vez) {
     this.avisa({ fase: 'procurando' });
@@ -104,7 +105,7 @@ class Camera extends EventEmitter {
     const perdeu = () => {
       if (vez !== this.vez || this.canal !== c) return;
       clearInterval(this.pulso); clearTimeout(this.guarda);
-      c.fecha(); this.canal = null; this.movendo = false;
+      c.fecha(); this.canal = null; this.movendo = false; this.anda = PARADO; this.zoom = 0;
       this.avisa({ fase: 'semResposta' });
       this.volta = setTimeout(() => this.tenta(ip, porta, vez), 1500);
     };
@@ -160,24 +161,29 @@ class Camera extends EventEmitter {
   // ---------- movimento ----------
   // A tela repete o pedido enquanto o botão está apertado. Se ela parar de
   // repetir (travou, perdeu o foco), a câmera para sozinha.
+  // x, y e z vão de -1 a 1: perto do centro anda devagar, longe anda mais
+  // rápido. "vel" (1 a 5) é o teto da velocidade.
   move(x, y, z, vel) {
-    const v = lim(vel, 1, 5);
-    const chave = [Math.sign(x), Math.sign(y), Math.sign(z), v].join();
+    const teto = lim(vel, 1, 5) - 1;
+    const eixo = (v) => { const n = Math.min(1, Math.abs(Number(v) || 0)); return n < 0.1 ? 0 : Math.sign(v) * ((n - 0.1) / 0.9) ** 1.7 || Math.sign(v) * 1e-6; };
+    x = eixo(x); y = eixo(y); z = eixo(z);
     clearTimeout(this.guarda);
     if (!x && !y && !z) return this.para();
-    const renova = () => { this.guarda = setTimeout(() => this.para(), 700); };
-    if (this.movendo === chave) return renova();
-    this.para();
-    renova(); // depois de parar(), que cancela a guarda anterior
-    this.movendo = chave;
-    if (x || y) this.manda(0x01, 0x06, 0x01, [2, 4, 8, 13, 20][v - 1], [2, 4, 7, 11, 17][v - 1], x < 0 ? 1 : x > 0 ? 2 : 3, y < 0 ? 1 : y > 0 ? 2 : 3);
-    if (z) this.manda(0x01, 0x04, 0x07, (z > 0 ? 0x20 : 0x30) + [0, 2, 3, 5, 7][v - 1]);
+    const passo = (v, max) => 1 + Math.round(Math.abs(v) * (max - 1));
+    const anda = x || y ? [passo(x, [3, 5, 8, 11, 15][teto]), passo(y, [3, 4, 7, 9, 13][teto]), x < 0 ? 1 : x > 0 ? 2 : 3, y < 0 ? 1 : y > 0 ? 2 : 3] : PARADO;
+    const zoom = z ? (z > 0 ? 0x20 : 0x30) + Math.round(Math.abs(z) * [1, 2, 3, 5, 7][teto]) : 0;
+    // Só manda o que mudou; trocar de direção não precisa parar antes.
+    if (anda.join() !== this.anda.join()) this.manda(0x01, 0x06, 0x01, ...(this.anda = anda));
+    if (zoom !== this.zoom) this.manda(0x01, 0x04, 0x07, this.zoom = zoom);
+    this.movendo = true;
+    this.guarda = setTimeout(() => this.para(), 700);
   }
   para() {
     clearTimeout(this.guarda);
     if (!this.movendo) return;
     this.movendo = false;
-    this.manda(0x01, 0x06, 0x01, 1, 1, 3, 3);
+    this.anda = PARADO; this.zoom = 0;
+    this.manda(0x01, 0x06, 0x01, ...PARADO);
     this.manda(0x01, 0x04, 0x07, 0);
   }
   foca(d) {
