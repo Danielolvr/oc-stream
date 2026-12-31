@@ -62,3 +62,8 @@ input:not([type=range]){height:42px;min-width:0;width:100%;padding:0 12px;border
 .barraPagina{height:auto;flex:none;flex-direction:row;align-items:center;padding:8px 8px 8px 16px}.barraPagina span{flex:1}
 .lugar{flex:1;min-height:0;border-radius:14px;display:grid;place-items:center;color:#d5d8de;font-size:17px;box-shadow:0 0 0 1px rgba(255,255,255,.14)}
 .controle::-webkit-scrollbar{width:10px}.controle::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);border-radius:9px;border:3px solid transparent;background-clip:content-box}
+.baixo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.rostos{position:absolute;inset:0}.livre{position:absolute;top:6%;bottom:6%;border:1px dashed rgba(255,255,255,.55);border-radius:10px;pointer-events:none}
+.rosto{position:absolute;padding:0;border-radius:10px;border:2px solid rgba(255,255,255,.85);background:none;height:auto}.rosto:hover{background:rgba(255,255,255,.14)}
+.rosto.alvo{border:3px solid #5fd694}
+.caixa{gap:10px;cursor:pointer;font-size:13px}.caixa input[type=checkbox]{width:18px;height:18px;padding:0;margin:0;accent-color:#f3f4f6;flex:none}
